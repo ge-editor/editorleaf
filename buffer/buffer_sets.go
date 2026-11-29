@@ -178,6 +178,20 @@ func (bss *BufferSets) GetMeta(ff *editbuffer.EditBuffer) *Meta {
 	return newMeta()
 }
 
+// NewUnnamed adds a new, empty buffer without a file ("unnamed") and returns
+// it. It is always a new buffer, even when there is one already: each
+// workspace has its own, so that what is typed in one does not appear in
+// another (GetFileAndMeta("unnamed") gives the same buffer to everybody,
+// because it finds a buffer by its path).
+func (bss *BufferSets) NewUnnamed() (*editbuffer.EditBuffer, error) {
+	buff := newBufferSet("")
+	if err := buff.New(); err != nil {
+		return nil, err
+	}
+	bss.Append(buff)
+	return buff.EditBuffer, nil
+}
+
 // Find BufferSet in BufferSetArray
 func (bss *BufferSets) BufferSet(ff *editbuffer.EditBuffer) *bufferSet {
 	for _, buffSet := range *bss {
