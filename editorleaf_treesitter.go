@@ -75,6 +75,7 @@ func (e *Editorleaf) setBuffer(eb *editbuffer.EditBuffer, m *buffer.Meta) {
 	e.WillCloseTreesitter()
 	e.editBuffer, e.meta = eb, m
 	BufferSets.Touch(eb)
+	e.noteBufferShown()
 	e.bsArray.ClearAll()
 	e.InitTreesitter()
 }

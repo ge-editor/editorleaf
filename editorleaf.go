@@ -255,17 +255,34 @@ func (e *Editorleaf) Draw(ctx context.Context) bool {
 	return false
 }
 
+// Kill closes the buffer of this leaf: C-x k.
+//
+// The buffers are shared by all the workspaces, but closing one is not: it is
+// closed in the workspace of this leaf, in all the RootTrees of it, and the
+// workspaces that show the buffer in a pane of theirs keep it. The buffer is
+// really closed (removed from BufferSets) only when no other workspace shows it.
+//
+// A pane that showed the closed buffer goes back to the buffer that was shown
+// in its own workspace before (bufferToGoBackTo), never to one that only
+// another workspace used; a workspace that has none gets a new "unnamed" of
+// its own.
 func (e *Editorleaf) Kill(leaf tree.Leaf, isActive bool) tree.Leaf {
 	killTargetBuf := e.editBuffer
+	w := workspaceOfLeaf(e)
 
+	// The panes that show the buffer: those of this workspace are replaced,
+	// those of the other workspaces keep it.
 	var toReplace []*Editorleaf
-
+	shownElsewhere := false
 	tree.ForEachLeafAll(func(l tree.Leaf) bool {
-		e, ok := l.(*Editorleaf)
-		if ok {
-			if e.editBuffer == killTargetBuf {
-				toReplace = append(toReplace, e)
-			}
+		le, ok := l.(*Editorleaf)
+		if !ok || le.editBuffer != killTargetBuf {
+			return true
+		}
+		if w == nil || workspaceOfLeaf(le) == w {
+			toReplace = append(toReplace, le)
+		} else {
+			shownElsewhere = true
 		}
 		return true
 	})
@@ -275,30 +292,33 @@ func (e *Editorleaf) Kill(leaf tree.Leaf, isActive bool) tree.Leaf {
 		saveStateIfFile(killTargetBuf.GetPath(), e.meta.RowsPos)
 	}
 
-	// 該当するバッファを取り除く
-	BufferSets.RemoveByBufferFile(killTargetBuf)
-
-	var bufferSetsIndexForReplace int
-	l := len(*BufferSets)
-	if l == 0 {
-		// Create new bufferSet into BufferSets
-		eb, _, _, err := BufferSets.GetFileAndMeta("unnamed")
-		if err != nil {
-			gecore.Echo.AddText(err.Error())
-			return leaf
+	if shownElsewhere {
+		// Closed here only. The views that are left go to the buffer set, so
+		// that the cursor is where it was when the buffer is opened again.
+		if bs := BufferSets.BufferSet(killTargetBuf); bs != nil {
+			for _, le := range toReplace {
+				bs.PushMeta(le.meta)
+			}
 		}
-		bufferSetsIndexForReplace = BufferSets.GetIndexByBufferFile(eb)
 	} else {
-		// BufferSets is in order of use, the most recently used first: go
-		// back to the buffer that was used before the closed one.
-		bufferSetsIndexForReplace = 0
+		BufferSets.RemoveByBufferFile(killTargetBuf)
 	}
+	forgetBufferInWorkspace(w, killTargetBuf)
 
-	for _, e := range toReplace {
-		e.setBuffer(
-			(*BufferSets)[bufferSetsIndexForReplace].EditBuffer,
-			(*BufferSets)[bufferSetsIndexForReplace].PopMeta(),
-		)
+	var fresh *editbuffer.EditBuffer // the "unnamed" of this workspace, made when needed
+	for _, le := range toReplace {
+		next := bufferToGoBackTo(w, killTargetBuf)
+		if next == nil {
+			if fresh == nil {
+				var err error
+				if fresh, err = BufferSets.NewUnnamed(); err != nil {
+					gecore.Echo.AddText(err.Error())
+					return leaf
+				}
+			}
+			next = fresh
+		}
+		le.setBuffer(next, BufferSets.GetMeta(next))
 	}
 
 	return leaf
@@ -311,6 +331,7 @@ func (e *Editorleaf) Active(a bool) {
 		// used one (this does nothing for a buffer that is not in BufferSets,
 		// such as the minibuffer's).
 		BufferSets.Touch(e.editBuffer)
+		e.noteBufferShown()
 	}
 }
 

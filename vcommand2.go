@@ -34,8 +34,13 @@ func (e *Editorleaf) OpenFile(path string) (editbuffer.Result, error) {
 	e.GetBuffers().BufferSet(e.editBuffer).PushMeta(e.meta)
 
 	// Open new editing content in the editor buffer
+	old := e.editBuffer
 	ff, meta, result, err := BufferSets.GetFileAndMeta(path)
 	e.setBuffer(ff, meta)
+	if err == nil {
+		// An empty "unnamed" that nobody shows any more is not kept.
+		releaseUnusedUnnamed(old)
+	}
 	return result, err
 }
 
