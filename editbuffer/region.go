@@ -4,9 +4,26 @@ func (rs *Rows_) insertRegion(rowIndex, colIndex int, rows Rows_) {
 	if len(rows) == 0 {
 		return
 	}
+	if rowIndex < 0 || rowIndex > len(*rs) || colIndex < 0 {
+		return
+	}
+
+	// Undo can restore a region whose saved row position is one past EOF after
+	// another action in the group removed that row. Treat that position as the
+	// end of the last surviving row so the first restored fragment joins it.
+	if rowIndex == len(*rs) {
+		if len(*rs) == 0 {
+			return
+		}
+		rowIndex--
+		colIndex = len((*rs)[rowIndex])
+	}
 
 	// Insert position
 	row := (*rs)[rowIndex]
+	if colIndex > len(row) {
+		return
+	}
 
 	// Keep the left side of the current row.
 	left := row[:colIndex]

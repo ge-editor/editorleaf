@@ -58,6 +58,24 @@ func (h *HighlightsLayer) Version() uint64 {
 	return v
 }
 
+// StyleVersion is Version for the layers that give a text its style
+// (LayerSyntax to LayerSelection), the ones FindHighlightSpan reads. The
+// layers painted over the cells (LayerCursor, LayerMark, LayerSpell) are left
+// out: a change of them does not change a cached style, so it must not make
+// the rows look their styles up again.
+func (h *HighlightsLayer) StyleVersion() uint64 {
+	var v uint64
+	for i, hl := range *h {
+		if i > LayerSelection {
+			break
+		}
+		if hl != nil {
+			v += hl.Version()
+		}
+	}
+	return v
+}
+
 func (h *HighlightsLayer) MaxPriority() int {
 	return len(*h) - 1
 }

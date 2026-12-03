@@ -50,6 +50,6 @@ func (bs *bufferSet) restoreState() {
 	m := newMeta()
 	m.RowsPos = pos
 	m.ClampRowsPos(bs.EditBuffer)
-	m.PrevScreenPos.Col = m.RowsPos.ColIndex
+	m.PrevScreenPos.Col = ColumnUnknown // a byte index is not a column
 	bs.PushMeta(m)
 }

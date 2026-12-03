@@ -86,8 +86,7 @@ func (e *Editorleaf) IndentRegion() {
 	}
 	undo.MergeSince(start) // one undo step for the whole region
 
-	e.SetRowsPos(cursor)
-	e.meta.PrevScreenPos.Col = cursor.ColIndex
+	e.SetRowsPos(cursor) // (it saves the column)
 	gecore.Echo.AddText(fmt.Sprintf("Indented %d lines", changed))
 }
 
@@ -143,8 +142,7 @@ func (e *Editorleaf) OutdentRegion() {
 	}
 	undo.MergeSince(start) // one undo step for the whole region
 
-	e.SetRowsPos(cursor)
-	e.meta.PrevScreenPos.Col = cursor.ColIndex
+	e.SetRowsPos(cursor) // (it saves the column)
 	gecore.Echo.AddText(fmt.Sprintf("Outdented %d lines", changed))
 }
 
@@ -201,5 +199,5 @@ func (e *Editorleaf) deleteWordRegion(start, stop editbuffer.RowsPos) {
 	if e.deleteRegion(start, stop) == nil {
 		return
 	}
-	e.meta.PrevScreenPos.Col = start.ColIndex
+	e.rememberColumn() // (it was the byte index)
 }

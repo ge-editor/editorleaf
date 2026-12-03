@@ -281,6 +281,7 @@ func (e *Editorleaf) currentSpans() []search.Span {
 func (e *Editorleaf) jumpToSpan(spans []search.Span, i int) {
 	e.meta.Search.CurrentSearchIndex = i
 	e.meta.RowsPos = toRowsPos(spans[i].Start)
+	e.rememberColumn()
 }
 
 // firstSpanAtOrAfter returns the index of the first span that starts at or

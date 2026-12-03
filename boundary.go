@@ -8,7 +8,6 @@ import (
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gelog"
-	"github.com/ge-editor/locale"
 	"github.com/ge-editor/utils"
 )
 
@@ -58,11 +57,19 @@ func (b *Boundary) IsEmpty() bool {
 
 // --------------------
 
-// highlightStamp records the state RuneWidthCache[].Style was computed for.
-// The zero value (valid == false) never matches, so a freshly built
-// RowLayout is always recomputed once.
+// highlightStamp records the state the spans of RuneWidthCache (layoutCell.span)
+// were looked up for.
+// The zero value (valid == false) never matches: a RowLayout built without
+// looking the styles up (drawLineWithCompute with isDraw false) gets them in
+// its first drawLine. version is HighlightsLayer.StyleVersion.
+//
+// row is the row the spans were looked up for. The layouts move with their
+// text when rows are inserted or deleted above them (applyChange), but the
+// spans are found by row index: a layout that moved has to look them up
+// again, even when the spans did not change (yet).
 type highlightStamp struct {
 	version uint64
+	row     int
 	cursor  editbuffer.RowsPos // カーソル行以外は {-1,-1}
 	valid   bool
 }
@@ -79,9 +86,15 @@ type RowLayout struct {
 	// wrapped logical rows after the first one.
 	HangingIndentWidth int
 
-	RuneWidthCache []locale.Cell
+	// RuneWidthCache is the layout of the characters, by byte position
+	// (see layoutCell), with one more entry for the LF or the EOF.
+	RuneWidthCache []layoutCell
 
-	// HighlightStamp is the state RuneWidthCache[].Style reflects.
+	// TrailingStart is where the spaces and tabs at the end of the row
+	// start (trailingWhitespaceStart), or -1.
+	TrailingStart int
+
+	// HighlightStamp is the state the spans of RuneWidthCache reflect.
 	HighlightStamp highlightStamp
 }
 
@@ -121,7 +134,7 @@ func (b *BoundariesArray) Set(
 	rowIndex int,
 	boundaries []Boundary, // index is logical row number
 	hangingIndentWidth int,
-	runeWidths []locale.Cell, // index is rowIndex byte position
+	runeWidths []layoutCell, // index is rowIndex byte position
 ) {
 	utils.EnsureSize(&b.rows, rowIndex)
 
@@ -129,6 +142,7 @@ func (b *BoundariesArray) Set(
 		Boundaries:         boundaries,
 		HangingIndentWidth: hangingIndentWidth,
 		RuneWidthCache:     runeWidths,
+		TrailingStart:      trailingWhitespaceStart(runeWidths),
 	}
 }
 
@@ -252,29 +266,15 @@ func (b *BoundariesArray) ClearRow(rowIndex int) {
 } */
 
 func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
-	if b == nil {
+	if b == nil || rowIndex < 0 || rowIndex >= len(b.rows) {
 		return true
 	}
-	ed := b.editor
-	if ed == nil {
-		s := "NeedsCompute: b.editor is nil"
+	if b.editor == nil || b.editor.editBuffer == nil || b.editor.editBuffer.Rows() == nil {
+		s := "NeedsCompute: no editor, buffer or rows (buffer not loaded?)"
 		gelog.Error(s)
 		panic(s)
 	}
-	if ed.editBuffer == nil {
-		s := "NeedsCompute: editBuffer is nil"
-		gelog.Error(s)
-		panic(s)
-	}
-	rows := ed.editBuffer.Rows()
-	if rows == nil {
-		s := "NeedsCompute: Rows() is nil (buffer not loaded?)"
-		gelog.Error(s)
-		panic(s)
-	}
-	if rowIndex < 0 || rowIndex >= len(b.rows) {
-		return true
-	}
+	rows := b.editor.editBuffer.Rows()
 	r := rows.Row(rowIndex)
 	if r == nil {
 		s := fmt.Sprintf("NeedsCompute: row nil: rowIndex=%d rows=%d cache=%d",
@@ -283,23 +283,22 @@ func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
 		panic(s)
 	}
 
-	if rowIndex < 0 || rowIndex >= len(b.rows) {
-		return true
-	}
-
-	row := b.rows[rowIndex]
-
 	// これは、Rows バッファ初期状態における判定に有効です。
 	// 内容が比較されるわけではないので注意
 	// This check is useful for validating the initial state of the Rows buffer.
 	// It does not compare the actual row contents.
 	// RuneWidthCache always includes one extra entry for LF or EOF.
-	if len(row.RuneWidthCache) != b.editor.editBuffer.Rows().Row(rowIndex).Length()+1 {
-		return true
-	}
-
+	// (A nil RuneWidthCache has length 0: it never matches.)
+	row := &b.rows[rowIndex] // not a copy of the RowLayout
 	return row.Boundaries == nil ||
-		row.RuneWidthCache == nil
+		len(row.RuneWidthCache) != r.Length()+1
+}
+
+// laidOutLen is BoundariesLen for a row that the caller has just made sure
+// is laid out (NeedsCompute, then drawLineWithCompute when it was needed):
+// the check is not made again.
+func (b *BoundariesArray) laidOutLen(rowIndex int) int {
+	return len(b.rows[rowIndex].Boundaries)
 }
 
 /* func (b *BoundariesArray) Invalidate(rowIndex int) {
@@ -349,13 +348,13 @@ func (b *BoundariesArray) CursorPositionOnScreenLogicalRow(rowIndex, colIndex in
 	}
 
 	cell := b.rows[rowIndex].RuneWidthCache[colIndex]
-	return cell.TotalWidthLogicalRow, cell.LogicalRowIndex, nil
+	return int(cell.twl), int(cell.lri), nil
 }
 
 func (b *BoundariesArray) GetIndexOfLogicalRow(rowIndex, colIndex int) int {
 	b.ensureLayoutComputed(rowIndex)
 	cell := b.rows[rowIndex].RuneWidthCache[colIndex]
-	return cell.LogicalRowIndex
+	return int(cell.lri)
 }
 
 // Check if the column index is within the last boundary of the specified row
@@ -381,5 +380,5 @@ func (b *BoundariesArray) IsEndOfLogicalRow(rowIndex, colIndex int) bool {
 	bo := b.Boundary(rowIndex, logicalRowIndex)
 	cell := b.rows[rowIndex].RuneWidthCache[colIndex]
 
-	return colIndex+cell.Size == bo.StopLogicalRowByteIndex
+	return colIndex+int(cell.size) == bo.StopLogicalRowByteIndex
 }

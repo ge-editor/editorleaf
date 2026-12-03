@@ -113,3 +113,22 @@ func TestHoverDisplayText(t *testing.T) {
 		}
 	}
 }
+
+// The edits of candidates asked for at from are made to end at to: the
+// identifier typed since is replaced too. Other edits stay.
+func TestExtendCompletionEdits(t *testing.T) {
+	from := editbuffer.RowsPos{RowIndex: 3, ColIndex: 4}
+	to := editbuffer.RowsPos{RowIndex: 3, ColIndex: 6}
+	other := editbuffer.RowsPos{RowIndex: 3, ColIndex: 5}
+	items := []CompletionItem{
+		{Edit: TextEdit{Start: from, End: from, NewText: "Println"}},
+		{Edit: TextEdit{Start: editbuffer.RowsPos{RowIndex: 3}, End: other, NewText: "x"}},
+	}
+	extendCompletionEdits(items, from, to)
+	if items[0].Edit.Start != from || items[0].Edit.End != to {
+		t.Errorf("item 0: %+v", items[0].Edit)
+	}
+	if items[1].Edit.End != other {
+		t.Errorf("item 1: %+v", items[1].Edit)
+	}
+}

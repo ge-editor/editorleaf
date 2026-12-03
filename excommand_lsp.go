@@ -222,45 +222,189 @@ func (e *Editorleaf) completeCommand() *Command {
 }
 
 func (e *Editorleaf) complete() {
+	e.startCompletion("")
+}
+
+// startCompletion asks the language service for the candidates at the
+// cursor and lets the user choose one. trigger is "" when the user asked
+// (lsp-completion); otherwise it is the trigger character that was just
+// typed (see triggerCompletion), and the completion is quiet: it says
+// nothing when there is nothing to complete, and a single candidate is
+// shown, not applied.
+func (e *Editorleaf) startCompletion(trigger string) {
+	auto := trigger != ""
 	if languageService == nil {
-		gecore.Echo.AddText("No language service")
+		if !auto {
+			gecore.Echo.AddText("No language service")
+		}
 		return
 	}
 	if completionPicker == nil {
-		gecore.Echo.AddText("No completion picker")
+		if !auto {
+			gecore.Echo.AddText("No completion picker")
+		}
 		return
+	}
+
+	request := languageService.Complete
+	if auto {
+		t, ok := languageService.(CompletionTriggerer)
+		if !ok {
+			return
+		}
+		request = func(eb *editbuffer.EditBuffer, pos editbuffer.RowsPos, done func([]CompletionItem, error)) {
+			t.CompleteTriggered(eb, pos, trigger, done)
+		}
 	}
 
 	eb, pos := e.editBuffer, e.meta.RowsPos
 	version := eb.Version()
-	languageService.Complete(eb, pos, func(items []CompletionItem, err error) {
+	snap := e.lineSnapshot()
+
+	request(eb, pos, func(items []CompletionItem, err error) {
 		if err != nil {
-			echoError(err)
+			if !auto {
+				echoError(err)
+			}
 			return
 		}
-		// The candidates are for the text and the cursor as they were.
-		if e.editBuffer != eb || eb.Version() != version || e.meta.RowsPos != pos {
+		if e.editBuffer != eb {
 			return
+		}
+		// The candidates are for the text and the cursor as they were. An
+		// automatic completion is still good when only the identifier it
+		// completes was typed on meanwhile: the user types fast.
+		if eb.Version() != version || e.meta.RowsPos != pos {
+			if !auto || !e.typedIdentifierSince(pos, snap) {
+				return
+			}
+			extendCompletionEdits(items, pos, e.meta.RowsPos)
+		}
+		if auto && MinibufferManager().IsActive() {
+			return // the user went on to something else
 		}
 		if len(items) == 0 {
-			gecore.Echo.AddText("No completions")
+			if !auto {
+				gecore.Echo.AddText("No completions")
+			}
 			return
 		}
 
+		openVersion := eb.Version()
 		accept := func(item CompletionItem) {
-			if e.editBuffer != eb || eb.Version() != version {
+			if e.editBuffer != eb || eb.Version() != openVersion {
 				gecore.Echo.AddText("The buffer changed; completion cancelled").WithStyle(theme.ColorEchoRed)
 				return
 			}
 			e.applyCompletion(item)
 		}
 
-		if len(items) == 1 {
+		if len(items) == 1 && !auto {
 			accept(items[0]) // nothing to choose
 			return
 		}
-		completionPicker(e.identifierBeforeCursor(), items, accept)
+
+		prefix := e.identifierBeforeCursor()
+		prefixWidth := utils.WidthOnScreen([]byte(prefix))
+		completionPicker(CompletionRequest{
+			Prefix: prefix,
+			Items:  items,
+			Auto:   auto,
+			Anchor: func() (int, int, bool) {
+				x, y, ok := e.CursorScreenPos()
+				return max(x-prefixWidth, e.editArea.X+e.lineNumberWidth), y, ok
+			},
+			Accept: accept,
+			Type: func(text string) {
+				if e.editBuffer != eb || text == "" || eb.IsReadonly() {
+					return
+				}
+				e.InsertString(text)
+				e.triggerCompletion(text)
+			},
+		})
 	})
+}
+
+// triggerCompletion starts an automatic completion when typed, the text
+// just typed at the cursor, ends with a trigger character of the language
+// server of the buffer (see CompletionTriggerer).
+func (e *Editorleaf) triggerCompletion(typed string) {
+	if e.mode != ModeEditor || typed == "" || e.editBuffer == nil || e.editBuffer.IsReadonly() {
+		return
+	}
+	t, ok := languageService.(CompletionTriggerer)
+	if !ok || completionPicker == nil {
+		return
+	}
+	for _, ch := range t.CompletionTriggerCharacters(e.editBuffer) {
+		if !strings.HasSuffix(typed, ch) {
+			// A trigger of several characters ("::", "->") is typed one
+			// character at a time: look at the text before the cursor.
+			if len(ch) <= len(typed) || !e.textBeforeCursorEndsWith(ch) {
+				continue
+			}
+		}
+		e.startCompletion(ch)
+		return
+	}
+}
+
+// textBeforeCursorEndsWith reports whether the line ends with s right
+// before the cursor.
+func (e *Editorleaf) textBeforeCursorEndsWith(s string) bool {
+	rows := e.editBuffer.Rows()
+	pos := e.meta.RowsPos
+	if rows == nil || pos.RowIndex >= rows.Length() {
+		return false
+	}
+	line := []byte((*rows)[pos.RowIndex])
+	col := min(pos.ColIndex, len(line))
+	return strings.HasSuffix(string(line[:col]), s)
+}
+
+// lineSnapshot is what typedIdentifierSince compares with: the number of
+// rows and the text of the cursor's row before the cursor.
+type lineSnapshot struct {
+	rows int
+	head string
+}
+
+func (e *Editorleaf) lineSnapshot() lineSnapshot {
+	rows := e.editBuffer.Rows()
+	pos := e.meta.RowsPos
+	if rows == nil || pos.RowIndex >= rows.Length() {
+		return lineSnapshot{rows: -1}
+	}
+	line := (*rows)[pos.RowIndex]
+	return lineSnapshot{rows: rows.Length(), head: string(line[:min(pos.ColIndex, len(line))])}
+}
+
+// typedIdentifierSince reports whether, since the snapshot snap taken at
+// pos, the only change is identifier characters typed at pos: the cursor is
+// on the same row behind them, and the row is the same up to pos.
+func (e *Editorleaf) typedIdentifierSince(pos editbuffer.RowsPos, snap lineSnapshot) bool {
+	rows := e.editBuffer.Rows()
+	cur := e.meta.RowsPos
+	if rows == nil || snap.rows != rows.Length() || cur.RowIndex != pos.RowIndex || cur.ColIndex < pos.ColIndex {
+		return false
+	}
+	line := []byte((*rows)[cur.RowIndex])
+	if cur.ColIndex > len(line) || !strings.HasPrefix(string(line), snap.head) || len(snap.head) != pos.ColIndex {
+		return false
+	}
+	return identifierStart(line, cur.ColIndex) <= pos.ColIndex
+}
+
+// extendCompletionEdits makes the edits of items, which end at from (the
+// cursor when they were asked for), end at to: the identifier typed since
+// is replaced as well.
+func extendCompletionEdits(items []CompletionItem, from, to editbuffer.RowsPos) {
+	for i := range items {
+		if items[i].Edit.End == from {
+			items[i].Edit.End = to
+		}
+	}
 }
 
 // identifierBeforeCursor returns the identifier typed right before the
@@ -330,7 +474,17 @@ func (e *Editorleaf) applyCompletion(item CompletionItem) {
 
 // replaceRange replaces [start, end) with text, leaving the cursor behind
 // the text. The replaced text does not go to the kill buffer.
+//
+// A text that is already there is not put in again: the buffer is not
+// changed, nothing is recorded for undo (the buffer does not become
+// "modified") and the listeners (tree-sitter, the language server, the
+// layouts) are not told. The cursor is left behind the text, as it would be.
 func (e *Editorleaf) replaceRange(start, end editbuffer.RowsPos, text string) {
+	if e.rangeTextIs(start, end, text) {
+		e.meta.RowsPos = end
+		e.rememberColumn()
+		return
+	}
 	if cmpRowsPos(start, end) < 0 {
 		e.deleteRegion(start, end)
 	}
@@ -338,6 +492,32 @@ func (e *Editorleaf) replaceRange(start, end editbuffer.RowsPos, text string) {
 	if text != "" {
 		e.InsertString(text)
 	}
+}
+
+// rangeTextIs reports whether the text of [start, end) is text: its rows
+// joined with LF (and none after the last one), as an insertion of text
+// would make them.
+func (e *Editorleaf) rangeTextIs(start, end editbuffer.RowsPos, text string) bool {
+	if cmpRowsPos(start, end) >= 0 {
+		return text == ""
+	}
+	rows := e.editBuffer.Rows().GetRegion(start, end)
+	if rows == nil {
+		return false // not a valid range: let the edit report it
+	}
+	for i, r := range rows {
+		if i > 0 {
+			if text == "" || text[0] != '\n' {
+				return false
+			}
+			text = text[1:]
+		}
+		if !strings.HasPrefix(text, string(r)) {
+			return false
+		}
+		text = text[len(r):]
+	}
+	return text == ""
 }
 
 func cmpRowsPos(a, b editbuffer.RowsPos) int {

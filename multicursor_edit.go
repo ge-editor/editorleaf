@@ -91,7 +91,7 @@ func (e *Editorleaf) followMultiCursor(target editbuffer.RowsPos) {
 	e.meta.RowsPos = target
 	e.meta.ClampRowsPos(e.editBuffer)
 	e.meta.ScreenPos.Row = max(y, 0)
-	e.meta.PrevScreenPos.Col = target.ColIndex
+	e.rememberColumn() // (it was the byte index)
 }
 
 // MultiCursorInsertTab inserts what the Tab key inserts: a tab, or spaces as

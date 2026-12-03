@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync/atomic"
 
 	"github.com/gdamore/tcell/v3"
@@ -123,6 +124,11 @@ type Editorleaf struct {
 	// syntaxUnsubscribe.
 	searchUnsubscribe func()
 
+	// layoutUnsubscribe removes the listener that keeps bsArray in step with
+	// the edits of the buffer (layout_change.go). Subscribed and cleared
+	// together with syntaxUnsubscribe.
+	layoutUnsubscribe func()
+
 	bsArray BoundariesArray // boundaries array of logical row
 
 	// Sticky Scroll (sticky.go). stickyDrawing is true while its rows are
@@ -154,6 +160,43 @@ type Editorleaf struct {
 
 	locale locale.Locale // Locale interface
 
+	// What the pane drew last (see pane_redraw.go): the frame it is on the
+	// screen since (0: not drawn completely), the state it drew, and where
+	// it put the terminal's cursor.
+	shownFrame  uint64
+	drawnState  paneState
+	shownCursor shownCursor
+
+	// frame is what a draw reads for every cell but does not change during
+	// the draw. It is set at the start of drawEditorleaf; only the drawing
+	// (not the layout, which is also computed outside of a draw) reads it.
+	frame drawFrame
+}
+
+// drawFrame holds the values of the language mode the cells of a draw are
+// drawn with, read once for the draw instead of once for every cell.
+type drawFrame struct {
+	// columnLimit is the recommended column width, where the overflow
+	// background starts; math.MaxInt (no such area) in a minibuffer.
+	columnLimit            int
+	pageLineCount          int
+	showTrailingWhitespace bool
+}
+
+func (e *Editorleaf) newDrawFrame() drawFrame {
+	m := *e.editBuffer.GetLangMode()
+	f := drawFrame{
+		columnLimit:            m.RecommendedColumnWidth(),
+		pageLineCount:          m.PageLineCount(),
+		showTrailingWhitespace: m.ShowTrailingWhitespace(),
+	}
+	if e.mode == ModeMinibuffer {
+		f.columnLimit = math.MaxInt
+	}
+	if f.pageLineCount <= 0 {
+		f.pageLineCount = math.MaxInt // (it was a division by zero)
+	}
+	return f
 }
 
 func (e *Editorleaf) SetKeyDispatcher(km *keychord.RootNode) {
@@ -179,9 +222,13 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 	switch res {
 	case keychord.DispatchNotFound:
 		// An unbound Ctrl/Alt/Meta combination is not text: do not insert
-		// its character (Alt+Enter must not type "m").
-		if ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt|tcell.ModMeta) == 0 {
-			e.InsertString(ev.Str())
+		// its character (Alt+Enter must not type "m"). A key that has no
+		// text (Insert, the function keys, ...) types nothing either.
+		if s := ev.Str(); s != "" && ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt|tcell.ModMeta) == 0 {
+			e.InsertString(s)
+			// A trigger character of the language server ("." ...)
+			// opens the completion list.
+			e.triggerCompletion(s)
 		}
 	case keychord.DispatchPrefix:
 	case keychord.DispatchExecuted:
@@ -248,10 +295,30 @@ func (e *Editorleaf) Resize(viewArea screen.Rect) {
 }
 
 func (e *Editorleaf) Draw(ctx context.Context) bool {
+	// A pane of the tree whose cells are still on the screen and that would
+	// draw the same thing again is left as it is (see pane_redraw.go).
+	inTree := e.mode == ModeEditor
+	var gen uint64
+	if inTree {
+		gen = screen.RedrawGeneration() // before anything is read
+		e.refreshMarkHighlights()       // marks set elsewhere (another pane)
+		if screen.PaneCellsIntact(e.shownFrame) && e.paneState(gen) == e.drawnState {
+			e.shownFrame = screen.Frame()
+			e.replayCursor()
+			return false
+		}
+	}
+
+	e.shownFrame = 0 // until it is drawn completely
 	if e.drawEditorleaf(ctx) {
 		return true
 	}
 	e.drawRightBar()
+	if inTree {
+		// What was drawn: the state after the draw (it may scroll).
+		e.drawnState = e.paneState(gen)
+		e.shownFrame = screen.Frame()
+	}
 	return false
 }
 
@@ -616,23 +683,35 @@ func (e *Editorleaf) drawCursorAt(x, y int) {
 		e.meta.ClampRowsPos(e.editBuffer)
 	}
 
+	e.showCursorAt(x, y, iy)
+}
+
+// showCursorAt is drawCursorAt for a caller that knows the logical row of the
+// cursor in its row (lcy): the wrapped logical rows start after the hanging
+// indent.
+func (e *Editorleaf) showCursorAt(x, y, lcy int) {
 	hangingIndentWidth := 0
-	if iy > 0 {
+	if lcy > 0 {
 		hangingIndentWidth = e.bsArray.GetHangingIndentWidth(e.meta.RowsPos.RowIndex)
 	}
 	if e.active {
 		if atomic.LoadInt32(&e.multiHideCursor) != 0 {
 			// Only the cursors of the multicursor mode are shown.
 			e.screen.Screen.ShowCursor(-1, -1)
+			e.shownCursor = shownCursor{hidden: true, valid: true}
 		} else {
-			e.screen.ShowCursor(e.editArea.X+x+e.lineNumberWidth+hangingIndentWidth, e.editArea.Y+y)
+			cx, cy := e.editArea.X+x+e.lineNumberWidth+hangingIndentWidth, e.editArea.Y+y
+			e.screen.ShowCursor(cx, cy)
+			e.shownCursor = shownCursor{x: cx, y: cy, valid: true}
 		}
 	}
 }
 
 // Editor.editArea as relative coordinates
 func (e *Editorleaf) setCellInEditArea(x, y int, style tcell.Style, ch rune, chWidth int) {
-	if y < 0 || x < 0 || y >= e.editArea.Height || x >= e.editArea.Width {
+	// x is relative to the text area (the edit area without the line
+	// numbers), see fillInEditArea.
+	if y < 0 || x < 0 || y >= e.editArea.Height || x >= e.editArea.Width-e.lineNumberWidth {
 		return
 	}
 
@@ -666,13 +745,21 @@ func (e *Editorleaf) fillInEditArea(
 	r rune,
 	style tcell.Style,
 ) {
+	// The text area is the edit area without the line numbers: x is
+	// relative to its left edge, and nothing is written beyond its right
+	// edge. (The fill below the last row was given the width of the whole
+	// edit area and went on into the pane on the right by the width of the
+	// line numbers; that pane drew itself again after it every time.)
+	contentWidth := e.editArea.Width - e.lineNumberWidth
 	if rect.Y < 0 || rect.Y >= e.editArea.Height ||
-		rect.X < 0 || rect.X >= e.editArea.Width ||
+		rect.X < 0 || rect.X >= contentWidth ||
 		rect.Width <= 0 {
 		return
 	}
+	rect.Width = min(rect.Width, contentWidth-rect.X)
+	rect.Height = min(rect.Height, e.editArea.Height-rect.Y)
 
-	columnLimit := (*e.editBuffer.GetLangMode()).RecommendedColumnWidth()
+	columnLimit := e.frame.columnLimit // math.MaxInt in a minibuffer
 
 	if e.stickyDrawing {
 		style = style.Background(stickyBackground)
@@ -693,7 +780,7 @@ func (e *Editorleaf) fillInEditArea(
 	}
 
 	// Recommended Column Width 桁 以内
-	if e.mode == ModeMinibuffer || rect.X+rect.Width <= columnLimit {
+	if rect.X+rect.Width <= columnLimit {
 		rect.X = screenX
 		rect.Y = screenY
 		e.screen.FillRect(rect, r, style)
@@ -701,7 +788,7 @@ func (e *Editorleaf) fillInEditArea(
 	}
 
 	// Over Recommended Column Width
-	if e.mode != ModeMinibuffer && rect.X >= columnLimit {
+	if rect.X >= columnLimit {
 		rect.X = screenX
 		rect.Y = screenY
 		e.screen.FillRect(rect, r, overflowStyle)
@@ -770,6 +857,8 @@ func (e *Editorleaf) drawRightBar() {
 
 // Draw the screen based on Editor.currentRowIndex, logical row position logicalCY, and cursor position Editor.Cy
 func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
+	e.frame = e.newDrawFrame()
+
 	// 不整合が無いかチェック
 	/*
 		if e.bsArray.Editor() != e {
@@ -833,7 +922,7 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 					return true
 				}
 			}
-			totalLogicalRowIfInHeight += e.bsArray.BoundariesLen(rowIndex)
+			totalLogicalRowIfInHeight += e.bsArray.laidOutLen(rowIndex)
 
 			if totalLogicalRowIfInHeight > Height {
 				totalLogicalRowIfInHeight = -1
@@ -885,7 +974,7 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 			return true
 		}
 	} else {
-		_, canceled := e.drawLine(ctx, y, rowIndex, Lcy, true)
+		_, canceled := e.drawLine(ctx, y, rowIndex, Lcy)
 		if canceled {
 			return true
 		}
@@ -900,8 +989,8 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 				return true
 			}
 		}
-		y -= e.bsArray.BoundariesLen(rowIndex)
-		_, canceled := e.drawLine(ctx, y, rowIndex, -1, true)
+		y -= e.bsArray.laidOutLen(rowIndex)
+		_, canceled := e.drawLine(ctx, y, rowIndex, -1)
 		if canceled {
 			return true
 		}
@@ -909,7 +998,7 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 
 	// From the cursor position to down
 	rowIndex = e.meta.RowsPos.RowIndex
-	y = Cy + (e.bsArray.BoundariesLen(rowIndex) - Lcy)
+	y = Cy + (e.bsArray.laidOutLen(rowIndex) - Lcy)
 	rowIndex++
 	for ; rowIndex < e.RowsLength() && y < Height; rowIndex++ {
 		if e.bsArray.NeedsCompute(rowIndex) {
@@ -918,12 +1007,12 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 				return true
 			}
 		} else {
-			_, canceled := e.drawLine(ctx, y, rowIndex, -1, true)
+			_, canceled := e.drawLine(ctx, y, rowIndex, -1)
 			if canceled {
 				return true
 			}
 		}
-		y += e.bsArray.BoundariesLen(rowIndex)
+		y += e.bsArray.laidOutLen(rowIndex)
 	}
 
 	///////////////////////////////////////
@@ -950,8 +1039,12 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	///////////////////////////////////////
 
 	e.meta.ScreenPos.Col, e.meta.ScreenPos.Row = Lcx, Cy
-	// hangingIndentWidth := e.bsArray.GetHangingIndentWidth(rowIndex)
-	e.drawCursorAt(e.meta.ScreenPos.Col, e.meta.ScreenPos.Row)
+	if err == nil {
+		// Lcy is the logical row of the cursor: no need to look it up again.
+		e.showCursorAt(Lcx, Cy, Lcy)
+	} else {
+		e.drawCursorAt(Lcx, Cy) // the cursor was clamped: look it up
+	}
 
 	e.drawSticky(ctx) // Sticky Scroll rows over the top (sticky.go)
 
@@ -1133,14 +1226,9 @@ func (e *Editorleaf) isColumnOver(x, y int, chWidth int) bool {
 		return false
 	}
 
-	columnLimit := (*e.editBuffer.GetLangMode()).RecommendedColumnWidth()
-
-	if e.mode != ModeMinibuffer &&
-		(x >= columnLimit || (chWidth > 1 && x == columnLimit-1)) {
-		return true
-	}
-
-	return false
+	// math.MaxInt in a minibuffer: never over
+	columnLimit := e.frame.columnLimit
+	return x >= columnLimit || (chWidth > 1 && x == columnLimit-1)
 }
 
 // columnOverStyle returns the style of the cell at (x, y) of the edit area
@@ -1169,6 +1257,13 @@ func overflowBackground(style tcell.Style) tcell.Style {
 	return style
 }
 
+// drawCancelCheckInterval is how many characters are drawn between two looks
+// at the ctx of the draw: the first character of a row, and then every so
+// many. The draw holds uiMu (ge/main.go) and its ctx is replaced only when the
+// state changes, under uiMu too, so it is canceled when ge quits; looking at
+// it for every character was a cost for nothing.
+const drawCancelCheckInterval = 1024
+
 // compute boundary of rowIndex
 // draw one row
 //   - n: y position within the Leaf to draw the row
@@ -1179,25 +1274,11 @@ func (e *Editorleaf) drawLineWithCompute(
 	startScreenY, rowIndex, cursorLogicalCY int,
 	isDraw bool,
 ) (int, bool) {
-	// gelog.Debug("drawLineWithCompute")
-	if !e.bsArray.NeedsCompute(rowIndex) {
-		// gelog.Debug("Not need drawLineWithCompute")
-		panic("Not need drawLineWithCompute")
-		// return e.drawLine(startScreenY, rowIndex, cursorLogicalCY)
-	} else {
-		if e.mode != ModeMinibuffer {
-			gelog.Debug("👻 drawLineWithCompute", "rowIndex", rowIndex, "caller", gelog.CallerInfo(2))
-		}
-	}
+	// Every caller asks NeedsCompute first (it is not asked again here).
+	// The debug log with gelog.CallerInfo(2) is gone: runtime.Caller ran for
+	// every row laid out in a debug build.
 
-	stat := highlightPosStatus{}
-	/* stat := make(highlightPosStatus, 2)
-	for i := range stat {
-		stat[i] = make([]int, e.meta.HighlightLayer.MaxPriority()+1)
-		for j := range stat[i] {
-			stat[i][j] = -1
-		}
-	} */
+	var finder spanFinder
 
 	// 右端から 折り返し候補を探す探索マージン
 	const rightEdgeWrapMargin = 8 // Search margin from the right edge for wrap candidates.
@@ -1206,13 +1287,14 @@ func (e *Editorleaf) drawLineWithCompute(
 
 	sy, sx := startScreenY, 0
 	var prevPrevCell, prevCell, currentCell locale.Cell // ★★
+	// The text style of prevCell and currentCell as it is cached (their
+	// Style may get the overflow background for the draw).
+	var prevRef, currentRef spanRef
 
-	// Take one consistent view of the row. The draw goroutine runs
-	// concurrently with the UI goroutine that edits the buffer, and
-	// Rows().Row() returns a pointer into the live rows slice. Reading it
-	// several times (or keeping the pointer) can mix a row length from one
-	// moment with row bytes from another, which made DecodeRune fail.
-	// Copy the slice header once and derive every length from that copy.
+	// The row is read through one copy of its slice header, so that its
+	// length and its bytes are those of one moment. The bytes are not copied:
+	// the draw holds uiMu (ge/main.go) like the event handling, so the
+	// buffer is not edited while a row is laid out.
 	rows := e.editBuffer.Rows()
 	rowsLen := rows.Length()
 	rowPtr := rows.Row(rowIndex)
@@ -1237,7 +1319,7 @@ func (e *Editorleaf) drawLineWithCompute(
 	bo := []Boundary{}
 	startLogicalRowByteIndex := 0 // 論理行の開始 byte index
 
-	runeWidth := make([]locale.Cell, rowBytes)
+	runeWidth := make([]layoutCell, rowBytes)
 
 	// Hanging indentation
 	indentWidth, bulletWidth, _ := e.detectHangingIndent(rowIndex)
@@ -1249,23 +1331,33 @@ func (e *Editorleaf) drawLineWithCompute(
 		cursorLineY = cursorLogicalCY + startScreenY
 	}
 
+	// The styles are looked up only when the row is drawn: the layout does
+	// not need them, and a row that is only laid out gets them in drawLine
+	// (its RowLayout has no stamp). When they are looked up, the stamp is
+	// kept, so that drawLine does not look them up again. It is taken before
+	// the lookups: spans that change meanwhile give the next draw another
+	// version.
+	var stamp highlightStamp
+	if isDraw {
+		stamp = e.highlightStampOf(rowIndex)
+	}
+
 	/* ctx := e.parentLeafType.CancelManager().Get("draw")
 	if ctx == nil {
 		return -1, true
 	} */
 
+	checked := 0
 	for bytePosOfRow := 0; bytePosOfRow < rowBytes; {
-		select {
-		case <-ctx.Done():
+		if checked++; checked%drawCancelCheckInterval == 1 && ctx.Err() != nil {
 			gelog.Debug("Cancel drawLineWithCompute")
-			// gecore.Echo.AddText("Cancel drawLineWithCompute")
 			e.bsArray.ClearRow(rowIndex)
 			return -1, true // canceled
-		default:
 		}
 
 		wrapped := false
 		currentCell.Style = theme.ColorDefault
+		currentRef = spanRef{}
 
 		isLastCh := bytePosOfRow == rowBytes-1
 		var ok bool
@@ -1298,15 +1390,16 @@ func (e *Editorleaf) drawLineWithCompute(
 		} else if locale.Is(currentCell, locale.CONTROLCODE) {
 			currentCell.Width = 2 // ^X
 			currentCell.Style = theme.ColorControlCode
-		} else {
+		} else if isDraw {
 			// Highlight Style
-			span, _, isOnCursor := e.FindHighlightSpan(editbuffer.RowsPos{RowIndex: rowIndex, ColIndex: bytePosOfRow}, &stat)
+			span, isOnCursor := e.FindHighlightSpan(editbuffer.RowsPos{RowIndex: rowIndex, ColIndex: bytePosOfRow}, &finder)
 			if span != nil {
 				if isOnCursor {
 					currentCell.Style = span.ColorIfActive
 				} else {
 					currentCell.Style = span.Color
 				}
+				currentRef = refOf(span, isOnCursor)
 			}
 		}
 
@@ -1330,11 +1423,11 @@ func (e *Editorleaf) drawLineWithCompute(
 					TotalCellWidth:           totalCellWidthForTab + currentCell.Width,
 				})
 				cacheCellInfo(&runeWidth, bytePosOfRow,
-					currentCell.Ch, currentCell.Style, currentCell.Size, currentCell.Width, currentCell.Class,
+					currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 					sy-startScreenY, sx, hangingIndentWidth)
 				if isDraw {
-					currentCell.Style = e.columnOverStyle(sx, sy, currentCell.Width, currentCell.Style)
-					e.setCellInEditArea(sx, sy, currentCell.Style, currentCell.Ch, currentCell.Width)
+					st := e.columnOverStyle(sx, sy, currentCell.Width, currentCell.Style)
+					e.setCellInEditArea(sx, sy, st, currentCell.Ch, currentCell.Width)
 					/*
 						e.fillInEditArea(screen.Rect{ // 実行されていない、もしくは意味ない？
 							X:      sx + currentCell.Width,
@@ -1374,7 +1467,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					s := prevCell.Style
 					if locale.Is(prevCell, locale.CONTROLCODE) {
 						cacheCellInfo(&runeWidth, bytePosOfRow-prevCell.Size,
-							prevCell.Ch, s, 1, 1, prevCell.Class,
+							prevCell.Ch, prevRef, 1, 1, prevCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, prevCell.Width, s)
@@ -1384,14 +1477,11 @@ func (e *Editorleaf) drawLineWithCompute(
 					} else {
 						// gelog.Debug("折り返した後の情報で再設定")
 						// 折り返した後の情報で再設定
-						// Color column limit overflow background
+						// prevCell.Style is the text style: the overflow background
+						// of where it was drawn before is not in it.
 						s := prevCell.Style
-						// (any style that got it: syntax colors have it too now)
-						if s.Background(theme.ColorColumnLimitOverflowBackground) == s {
-							s = s.Background(theme.ColorDefaultBackground)
-						}
 						cacheCellInfo(&runeWidth, bytePosOfRow-prevCell.Size,
-							prevCell.Ch, s, prevCell.Size, prevCell.Width, prevCell.Class,
+							prevCell.Ch, prevRef, prevCell.Size, prevCell.Width, prevCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							/*
@@ -1407,7 +1497,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					if locale.Is(currentCell, locale.CONTROLCODE) { // ★★
 						// これを確認する必要があるか？
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, s, 1, 1, currentCell.Class,
+							currentCell.Ch, currentRef, 1, 1, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, currentCell.Width, s)
@@ -1417,7 +1507,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					} else {
 						// これを確認する必要があるか？
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, s, currentCell.Size, currentCell.Width, currentCell.Class,
+							currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							/*
@@ -1456,7 +1546,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					s := currentCell.Style                          // ★★
 					if locale.Is(currentCell, locale.CONTROLCODE) { // ★★
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, currentCell.Style, 1, 1, currentCell.Class,
+							currentCell.Ch, currentRef, 1, 1, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, currentCell.Width, s)
@@ -1465,7 +1555,7 @@ func (e *Editorleaf) drawLineWithCompute(
 						}
 					} else {
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, currentCell.Style, currentCell.Size, currentCell.Width, currentCell.Class,
+							currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, currentCell.Width, s)
@@ -1495,6 +1585,10 @@ func (e *Editorleaf) drawLineWithCompute(
 				prevPrevCell.Clear() // ★★
 				prevCell.Clear()     // ★★
 				currentCell.Clear()  // ★★
+				prevRef, currentRef = spanRef{}, spanRef{}
+				// The characters from the breakpoint on are looked at again;
+				// finder starts its search again by itself (a position before
+				// the previous one).
 
 				// Fill Hanging Indent Width
 				if isDraw && wrapped && hangingIndentWidth > 0 {
@@ -1509,12 +1603,16 @@ func (e *Editorleaf) drawLineWithCompute(
 			}
 		} else { // if sx+currentCell.Width < contentWidth
 			cacheCellInfo(&runeWidth, bytePosOfRow,
-				currentCell.Ch, currentCell.Style, currentCell.Size, currentCell.Width, currentCell.Class,
+				currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 				sy-startScreenY, sx, hangingIndentWidth)
 
 			if isDraw {
-				currentCell.Style = e.columnOverStyle(sx, sy, currentCell.Width, currentCell.Style)
-				e.setCellInEditArea(sx, sy, currentCell.Style, currentCell.Ch, currentCell.Width) // ★★
+				// Into a variable of its own: currentCell becomes prevCell,
+				// whose Style is drawn again at the start of the next
+				// logical row when it is wrapped there (the prohibited
+				// characters), so it has to stay the text style.
+				st := e.columnOverStyle(sx, sy, currentCell.Width, currentCell.Style)
+				e.setCellInEditArea(sx, sy, st, currentCell.Ch, currentCell.Width) // ★★
 			}
 			if isLastCh {
 				bo = append(bo, Boundary{
@@ -1548,6 +1646,7 @@ func (e *Editorleaf) drawLineWithCompute(
 
 		prevPrevCell = prevCell // ★★
 		prevCell = currentCell  // ★★
+		prevRef = currentRef
 
 		// prevCellCh2 = currentCellCh2 // ★ ControlCode の 2文字目の rune
 
@@ -1562,25 +1661,41 @@ func (e *Editorleaf) drawLineWithCompute(
 		e.drawLineNumber(rowIndex, startScreenY, cursorLineY, len(bo))
 	}
 
-	// Trailing whitespace and marks
-	if isDraw {
-		e.paintRowOverlays(rowIndex, startScreenY, runeWidth, hangingIndentWidth)
-	}
-
 	//
 	e.bsArray.Set(rowIndex, bo, hangingIndentWidth, runeWidth)
+
+	if isDraw {
+		// Trailing whitespace and marks
+		e.paintRowOverlays(rowIndex, startScreenY, runeWidth, e.bsArray.rows[rowIndex].TrailingStart, hangingIndentWidth)
+		e.bsArray.rows[rowIndex].HighlightStamp = stamp
+	}
 	return sy - startScreenY, false
 }
 
+// highlightStampOf returns the stamp (see highlightStamp) for the styles of
+// the row rowIndex looked up now. The cursor is part of it only on the cursor
+// row (ColorIfActive).
+func (e *Editorleaf) highlightStampOf(rowIndex int) highlightStamp {
+	cursorKey := editbuffer.RowsPos{RowIndex: -1, ColIndex: -1}
+	if rowIndex == e.meta.RowsPos.RowIndex {
+		cursorKey = e.meta.RowsPos
+	}
+	return highlightStamp{
+		version: e.meta.HighlightLayer.StyleVersion(),
+		row:     rowIndex,
+		cursor:  cursorKey,
+		valid:   true,
+	}
+}
+
 // without compute boundary
-// without compute boundary
-//   - useLatestHighlight: true のとき、FindHighlightSpan で最新のハイライト情報を取得し、
-//     runeWidthCache の Style を更新してから描画する。
-//     false のときは、キャッシュ済みの Style をそのまま使う。
+//
+// The styles of the characters are looked up again (FindHighlightSpan) when the
+// stamp of the row (highlightStamp) is not the current one; otherwise the
+// cached spans are drawn.
 func (e *Editorleaf) drawLine(
 	ctx context.Context,
 	startScreenY, rowIndex, cursorLogicalCY int,
-	useLatestHighlight bool,
 ) (int, bool) {
 	// このコメントブロックは、
 	// drawLineWithCompute が正しく動作しているか調べるときに使用する
@@ -1623,71 +1738,32 @@ func (e *Editorleaf) drawLine(
 
 	// Skip FindHighlightSpan when neither highlights nor the cursor changed.
 	// Cursor position only affects the row that contains the cursor.
-	cursorKey := editbuffer.RowsPos{RowIndex: -1, ColIndex: -1}
-	if rowIndex == e.meta.RowsPos.RowIndex {
-		cursorKey = e.meta.RowsPos
-	}
-	wantStamp := highlightStamp{
-		version: e.meta.HighlightLayer.Version(),
-		cursor:  cursorKey,
-		valid:   true,
-	}
-	if useLatestHighlight && e.bsArray.rows[rowIndex].HighlightStamp == wantStamp {
-		useLatestHighlight = false
-	}
-	// A partially drawn row may contain stale styles, so only stamp a fully
-	// drawn row starting at its first wrapped segment.
-	completed := false
+	wantStamp := e.highlightStampOf(rowIndex)
+	useLatestHighlight := e.bsArray.rows[rowIndex].HighlightStamp != wantStamp
+	// The bytes [drawnFrom, drawnTo) are the ones drawn (and looked up).
+	drawnFrom := e.bsArray.rows[rowIndex].Boundaries[startLogicalRowIndex].StartLogicalRowByteIndex
+	drawnTo := drawnFrom
 
 	/* ctx := e.parentLeafType.CancelManager().Get("draw")
 	if ctx == nil {
 		return -1, true
 	} */
 
-	// ハイライトを適用してよい文字か (drawLineWithCompute と同じ条件)
-	// EOF / TAB / NEWLINE / CONTROLCODE は特殊文字なのでハイライト対象外
-	isHighlightTarget := func(cell locale.Cell) bool {
-		return !locale.Is(cell, locale.EOF) &&
-			!locale.Is(cell, locale.TAB) &&
-			!locale.Is(cell, locale.NEWLINE) &&
-			!locale.Is(cell, locale.CONTROLCODE)
-	}
-
 	// 最新の FindHighlightSpan 情報を runeWidthCache に保存する。
-	// 戻り値: スパンスタイルが適用されなかったか (drawLineWithCompute の isNoSpanStyle 相当)
-	stat := highlightPosStatus{}
-	updateHighlight := func(bytePos int) /* (isNoSpanStyle bool) */ {
-		// cell := runeWidthCache[bytePos]
-		span, _, isOnCursor := e.FindHighlightSpan(
-			editbuffer.RowsPos{RowIndex: rowIndex, ColIndex: bytePos}, &stat)
-		// isNoSpanStyle = true
-		style := theme.ColorDefault
-		if span != nil {
-			if isOnCursor {
-				style = span.ColorIfActive
-			} else {
-				style = span.Color
-			}
-			// isNoSpanStyle = false
-		}
-		runeWidthCache[bytePos].Style = style // cache 更新 (cursor line / mark / 行末空白の背景は描画時に付与)
-		// return isNoSpanStyle
+	// (cursor line / mark / 行末空白の背景は描画時に付与)
+	// EOF / TAB / NEWLINE / CONTROLCODE は特殊文字なのでハイライト対象外
+	// (layoutCell.isHighlightTarget)。
+	// finder は描画を始める位置から二分探索するので、画面外にスクロールされた
+	// 論理行を空回しする必要はない。
+	var finder spanFinder
+	updateHighlight := func(bytePos int) {
+		span, isOnCursor := e.FindHighlightSpan(
+			editbuffer.RowsPos{RowIndex: rowIndex, ColIndex: bytePos}, &finder)
+		ref := refOf(span, isOnCursor)
+		runeWidthCache[bytePos].span, runeWidthCache[bytePos].active = ref.span, ref.active
 	}
 
-	// stat は文字を順に処理して状態を更新する前提なので、
-	// 画面外にスクロールされた論理行がある場合は、描画開始位置の手前まで空回しして状態を揃える
-	if useLatestHighlight && startLogicalRowIndex > 0 {
-		first := e.bsArray.Boundary(rowIndex, 0)
-		stop := e.bsArray.Boundary(rowIndex, startLogicalRowIndex).StartLogicalRowByteIndex
-		for p := first.StartLogicalRowByteIndex; p < stop; {
-			cell := runeWidthCache[p]
-			if isHighlightTarget(cell) {
-				updateHighlight(p)
-			}
-			p += cell.Size
-		}
-	}
-
+	checked := 0
 	for logicalRowIndex := startLogicalRowIndex; logicalRowIndex < logicalRowLen; logicalRowIndex++ {
 
 		// Fill Hanging Indent Width
@@ -1700,65 +1776,34 @@ func (e *Editorleaf) drawLine(
 			}, 0, theme.ColorDefault)
 		}
 
-		bo := e.bsArray.Boundary(rowIndex, logicalRowIndex)
+		bo := &e.bsArray.rows[rowIndex].Boundaries[logicalRowIndex]
 
 		for bytePosOfRow := bo.StartLogicalRowByteIndex; bytePosOfRow < bo.StopLogicalRowByteIndex; {
 
-			select {
-			case <-ctx.Done():
+			if checked++; checked%drawCancelCheckInterval == 1 && ctx.Err() != nil {
 				gelog.Debug("Cancel drawLine")
-				// gecore.Echo.AddText("Cancel drawLine")
 				return -1, true
-			default:
 			}
-			// <-time.After(500 * time.Microsecond)
 
 			// Highlight Style
 			// isNoSpanStyle := true
-			if useLatestHighlight && isHighlightTarget(runeWidthCache[bytePosOfRow]) {
-				// isNoSpanStyle = updateHighlight(bytePosOfRow)
+			if useLatestHighlight && runeWidthCache[bytePosOfRow].isHighlightTarget() {
 				updateHighlight(bytePosOfRow)
 			}
 
-			cell := runeWidthCache[bytePosOfRow] // 更新後の値を読む
+			cell := runeWidthCache[bytePosOfRow].cell() // 更新後の値を読む
 			style := cell.Style
 
+			// Beyond the recommended column width a default background
+			// becomes the overflow one; a background of its own (search
+			// results, ...) is kept. The special characters (TAB, LF, EOF,
+			// ^X) have the default background, so they get it too.
+			style = e.columnOverStyle(sx, sy, cell.Width, style)
 			if locale.Is(cell, locale.CONTROLCODE) {
-				if cell.Style == theme.ColorControlCode && e.isColumnOver(sx, sy, cell.Width) {
-					style = style.Background(theme.ColorColumnLimitOverflowBackground)
-				}
-				e.setCellInEditArea(sx, sy, style, '^', cell.Width)
+				// ^X: two cells of width 1
+				e.setCellInEditArea(sx, sy, style, '^', 1)
 				e.setCellInEditArea(sx+1, sy, style, cell.Ch+64, 1)
-			} else if locale.Is(cell, locale.NEWLINE) {
-				if cell.Style == theme.ColorMarkNewline && e.isColumnOver(sx, sy, cell.Width) {
-					style = style.Background(theme.ColorColumnLimitOverflowBackground)
-				}
-				e.setCellInEditArea(sx, sy, style, cell.Ch, cell.Width)
-			} else if locale.Is(cell, locale.EOF) {
-				if cell.Style == theme.ColorMarkEOF && e.isColumnOver(sx, sy, cell.Width) {
-					style = style.Background(theme.ColorColumnLimitOverflowBackground)
-				}
-				e.setCellInEditArea(sx, sy, style, cell.Ch, cell.Width)
-			} else if locale.Is(cell, locale.TAB) {
-				if cell.Style == theme.ColorTab && e.isColumnOver(sx, sy, cell.Width) {
-					style = style.Background(theme.ColorColumnLimitOverflowBackground)
-				}
-				e.setCellInEditArea(sx, sy, style, cell.Ch, cell.Width)
 			} else {
-				// useLatestHighlight のときは isNoSpanStyle で判定 (drawLineWithCompute と同じ)
-				// false のときは従来どおり Style が Default かどうかで判定
-				/*
-					noSpan := isNoSpanStyle
-					if !useLatestHighlight {
-						noSpan = cell.Style == theme.ColorDefault
-					}
-					if noSpan && e.isColumnOver(sx, sy, cell.Width) {
-						style = style.Background(theme.ColorColumnLimitOverflowBackground)
-					}
-				*/
-				// Only a default background becomes the overflow one: a
-				// background of its own (search results, ...) is kept.
-				style = e.columnOverStyle(sx, sy, cell.Width, style)
 				e.setCellInEditArea(sx, sy, style, cell.Ch, cell.Width)
 			}
 			sx += cell.Width
@@ -1785,18 +1830,38 @@ func (e *Editorleaf) drawLine(
 		sy++
 		sx = 0 + hangingIndentWidth
 
+		drawnTo = bo.StopLogicalRowByteIndex
 		if e.editAreaYPosition(sy) == 1 {
 			break
 		}
-		completed = logicalRowIndex == logicalRowLen-1
 	} // for
 
-	if useLatestHighlight && completed && startLogicalRowIndex == 0 {
+	// The characters that were not drawn (logical rows above the top or
+	// below the bottom of the edit area, and those of Sticky Scroll, whose
+	// area is one row high) are looked up too, so that the whole row is
+	// stamped: its styles are not looked up again in the next draws, which
+	// used to do it for every draw of such a row.
+	if useLatestHighlight {
+		lookUp := func(from, to int) {
+			for p := from; p < to; {
+				c := runeWidthCache[p]
+				if c.size == 0 {
+					p++ // a continuation byte
+					continue
+				}
+				if c.isHighlightTarget() {
+					updateHighlight(p)
+				}
+				p += int(c.size)
+			}
+		}
+		lookUp(0, drawnFrom)
+		lookUp(drawnTo, len(runeWidthCache))
 		e.bsArray.rows[rowIndex].HighlightStamp = wantStamp
 	}
 
 	// Trailing whitespace and marks
-	e.paintRowOverlays(rowIndex, startScreenY, runeWidthCache, hangingIndentWidth)
+	e.paintRowOverlays(rowIndex, startScreenY, runeWidthCache, e.bsArray.rows[rowIndex].TrailingStart, hangingIndentWidth)
 
 	// Line number
 	if e.mode != ModeMinibuffer {
@@ -1821,17 +1886,26 @@ func (e *Editorleaf) drawLineNumber(rowIndex, startScreenY, cursorLineY int, h i
 		if over := y + h - (e.editArea.Y + e.editArea.Height); over > 0 {
 			h -= over
 		}
-		e.screen.FillRect(screen.Rect{X: e.editArea.X, Y: y,
-			Width:  e.lineNumberWidth,
-			Height: h},
-			0, theme.ColorLineNumber)
-
-		// Cursor row on line number area
-		if cursorLineY != -1 {
-			e.screen.FillRect(screen.Rect{X: e.editArea.X, Y: e.editArea.Y + cursorLineY,
+		fill := func(y, h int, style tcell.Style) {
+			e.screen.FillRect(screen.Rect{X: e.editArea.X, Y: y,
 				Width:  e.lineNumberWidth,
-				Height: 1},
-				0, theme.ColorLineNumber.Background(theme.ColorCursorLineNumberBackground))
+				Height: h},
+				0, style)
+		}
+		cursorStyle := theme.ColorLineNumber.Background(theme.ColorCursorLineNumberBackground)
+
+		// The cursor row of the band has its own background: it is filled
+		// once with it, not filled and then filled again.
+		cy := e.editArea.Y + cursorLineY
+		if cursorLineY != -1 && cy >= y && cy < y+h {
+			fill(y, cy-y, theme.ColorLineNumber)
+			fill(cy, 1, cursorStyle)
+			fill(cy+1, y+h-cy-1, theme.ColorLineNumber)
+		} else {
+			fill(y, h, theme.ColorLineNumber)
+			if cursorLineY != -1 {
+				fill(cy, 1, cursorStyle)
+			}
 		}
 	}
 
@@ -1840,7 +1914,7 @@ func (e *Editorleaf) drawLineNumber(rowIndex, startScreenY, cursorLineY int, h i
 		style := theme.ColorLineNumber
 
 		// n行単位で色を変更
-		pageIndex := rowIndex / (*e.editBuffer.GetLangMode()).PageLineCount()
+		pageIndex := rowIndex / e.frame.pageLineCount
 		if pageIndex%2 != 0 {
 			style = theme.ColorLineNumberOnEvenPage
 		}
@@ -1867,67 +1941,51 @@ func (e *Editorleaf) drawLineNumberNumber(n int, x, y int, style tcell.Style) {
 	}
 }
 
-// HighlightsLayer の情報から描画色を決定する
-// highlightPosStatus 以降で pos と Traverse な関係にある highlights.Span を返す。
-// stat は呼び出し側の値を更新するためポインタで受け取る。
-func (e Editorleaf) FindHighlightSpan(
+// FindHighlightSpan returns the span that gives the character at pos its
+// text style (the highest layer that covers it; the layers painted over the
+// cells are not looked at, see highlight.LayerMark), and whether the cursor is
+// in that span (ColorIfActive).
+//
+// f is the state of the lookups of one row: the positions have to be given in
+// ascending order, as the characters of a row are drawn. A position before
+// the previous one is right too, only slower (the search starts again).
+func (e *Editorleaf) FindHighlightSpan(
 	pos editbuffer.RowsPos,
-	stat *highlightPosStatus,
-) (*highlight.Span, highlightPosStatus, bool) {
-
-	// LayerMark is not a text style: the marks are painted over the cells
-	// afterwards (paintRowOverlays), so the syntax color stays.
-	maxPriority := min(e.meta.HighlightLayer.MaxPriority(), highlight.LayerMark-1)
-
-	for priorityIndex := maxPriority; priorityIndex >= 0; priorityIndex-- {
-		if priorityIndex == highlight.LayerCursor {
-			continue // the cursors of the multicursor mode: see paintRowOverlays
+	f *spanFinder,
+) (*highlight.Span, bool) {
+	layer := e.meta.HighlightLayer
+	top := min(layer.MaxPriority(), highlight.LayerSelection)
+	for priority := top; priority >= 0; priority-- {
+		if span := f.find(layer, priority, pos); span != nil {
+			return span, highlight.PosInSpan(e.meta.RowsPos, span)
 		}
-		// meta と editor は同じ HighlightsLayer を参照しているため 1 回だけ調べる。
-		const layerIndex = highlightMeta
-		hl := e.meta.HighlightLayer.Peek(priorityIndex)
-		if hl == nil {
-			continue
-		}
-
-		currentSpanIndex := stat.Get(layerIndex, priorityIndex)
-
-		// 現在位置とマッチしているか確認
-		if currentSpanIndex >= 0 && currentSpanIndex < hl.SpansLength() {
-			span := hl.GetSpan(currentSpanIndex)
-			if highlight.PosInSpan(pos, span) {
-				isOnCursor := highlight.PosInSpan(e.meta.RowsPos, span)
-				return span, *stat, isOnCursor
-			}
-		}
-
-		// 現在位置から再検索
-		spanIndex := hl.MatcheFirstRegenSpanIndex(pos, max(0, currentSpanIndex))
-
-		if spanIndex == -1 {
-			continue
-		}
-
-		span := hl.GetSpan(spanIndex)
-		if span == nil {
-			continue
-		}
-
-		stat.Set(layerIndex, priorityIndex, spanIndex)
-
-		isOnCursor := highlight.PosInSpan(e.meta.RowsPos, span)
-
-		return span, *stat, isOnCursor
 	}
+	return nil, false
+}
 
-	return nil, *stat, false
+// spanFinder is the state of FindHighlightSpan for one row: a
+// highlight.Cursor for each layer that gives a text style, made on its first
+// use (one lock of the layer for the row, not one for each character).
+type spanFinder struct {
+	cursors [highlight.LayerSelection + 1]highlight.Cursor
+	made    [highlight.LayerSelection + 1]bool
+}
+
+func (f *spanFinder) find(layer *highlight.HighlightsLayer, priority int, pos editbuffer.RowsPos) *highlight.Span {
+	if !f.made[priority] {
+		f.made[priority] = true
+		if hl := layer.Peek(priority); hl != nil {
+			f.cursors[priority] = hl.NewCursor()
+		} // else: the zero Cursor, which finds nothing
+	}
+	return f.cursors[priority].Find(pos)
 }
 
 func cacheCellInfo(
-	cache *[]locale.Cell,
+	cache *[]layoutCell,
 	bytePosOfRow int,
 	ch rune, // int32
-	style tcell.Style,
+	ref spanRef, // the text style; see layoutCell.style
 	size int,
 	width int, // screen cell width
 	class locale.CharClass,
@@ -1940,13 +1998,14 @@ func cacheCellInfo(
 		totalWidthLogicalRow -= hangingIndentWidth
 	}
 
-	(*cache)[bytePosOfRow] = locale.Cell{
-		Ch:                   ch,
-		Style:                style,
-		Size:                 size,
-		Width:                width,
-		Class:                class,
-		LogicalRowIndex:      logicalRowIndex,
-		TotalWidthLogicalRow: totalWidthLogicalRow,
+	(*cache)[bytePosOfRow] = layoutCell{
+		span:   ref.span,
+		active: ref.active,
+		ch:     ch,
+		class:  uint32(class),
+		size:   uint8(size),
+		width:  uint16(width),
+		lri:    int32(logicalRowIndex),
+		twl:    int32(totalWidthLogicalRow),
 	}
 }

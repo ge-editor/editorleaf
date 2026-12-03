@@ -167,7 +167,8 @@ func refreshLeaves(eb *editbuffer.EditBuffer) {
 		if !ok || ed.editBuffer != eb || ed.meta == nil {
 			return true
 		}
-		ed.bsArray.ClearAll()
+		// The layouts were dropped by the change listener: the rows came in
+		// with ChangeReset (layout_change.go).
 		ed.meta.ClampRowsPos(eb)
 		return true
 	})

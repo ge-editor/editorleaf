@@ -9,15 +9,15 @@ import (
 // cacheOf builds a cell cache like drawLineWithCompute does: one cell per
 // character at the byte position of its first byte, none at the
 // continuation bytes, and the LF at the end.
-func cacheOf(cells ...locale.Cell) []locale.Cell {
+func cacheOf(cells ...locale.Cell) []layoutCell {
 	n := 0
 	for _, c := range cells {
 		n += c.Size
 	}
-	cache := make([]locale.Cell, n)
+	cache := make([]layoutCell, n)
 	p := 0
 	for _, c := range cells {
-		cache[p] = c
+		cacheCellInfo(&cache, p, c.Ch, spanRef{}, c.Size, c.Width, c.Class, 0, 0, 0)
 		p += c.Size
 	}
 	return cache
@@ -31,7 +31,7 @@ func TestTrailingWhitespaceStart(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		cache []locale.Cell
+		cache []layoutCell
 		want  int
 	}{
 		{"empty row", cacheOf(lf), -1},

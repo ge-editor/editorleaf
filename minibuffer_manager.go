@@ -328,6 +328,10 @@ func (m *MinibufferManagerStruct) formResize(overlayRect screen.Rect) int {
 		}
 		width := overlayRect.Width - f.LabelWidth
 		visible = append(visible, f)
+		if f.Rows > 0 {
+			wanted = append(wanted, f.Rows)
+			continue
+		}
 		wanted = append(wanted, visualHeight(f.Editor, width))
 	}
 

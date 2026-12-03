@@ -12,6 +12,7 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/gdamore/tcell/v3"
 
+	"github.com/ge-editor/editorleaf/buffer"
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/define"
@@ -136,8 +137,9 @@ func (e *Editorleaf) saveFileNow() {
 				return true
 			}
 
+			// The layouts were dropped by the change listener: the
+			// formatted text came in with ChangeReset (layout_change.go).
 			ed.adjustFormattedCursorPosition()
-			ed.bsArray.ClearAll()
 
 			// May need adjust cursor position if formatted content
 			rowLength := ed.editBuffer.Rows().Length()
@@ -215,7 +217,7 @@ func (e *Editorleaf) MoveCursorForward() {
 		e.meta.RowsPos.ColIndex += size
 	}
 
-	e.meta.PrevScreenPos.Col = x
+	e.rememberColumn()
 	e.moveCursor(x, y)
 }
 
@@ -258,7 +260,7 @@ func (e *Editorleaf) MoveCursorBackward() {
 		}
 	}
 
-	e.meta.PrevScreenPos.Col = x
+	e.rememberColumn()
 	e.moveCursor(x, y)
 }
 
@@ -311,7 +313,7 @@ func (e *Editorleaf) MoveCursorNextWord() {
 		}
 	}
 
-	e.meta.PrevScreenPos.Col = x
+	e.rememberColumn()
 	e.moveCursor(x, y)
 }
 
@@ -411,12 +413,13 @@ func (e *Editorleaf) MoveCursorPreviousWord() {
 		}
 	}
 
-	e.meta.PrevScreenPos.Col = x
+	e.rememberColumn()
 	e.moveCursor(x, y)
 }
 
 // Move cursor to the next line.
 func (e *Editorleaf) MoveCursorNextLine() {
+	col := e.verticalColumn()
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
 	// gelog.Debug("x", x, "y", y)
 
@@ -435,7 +438,7 @@ func (e *Editorleaf) MoveCursorNextLine() {
 		indexOfLogicalRow = e.bsArray.GetIndexOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex) + 1
 	}
 
-	e.meta.RowsPos.ColIndex, x = e.getColumnIndexClosestToCursorXPosition(e.meta.RowsPos.RowIndex, indexOfLogicalRow, e.meta.PrevScreenPos.Col)
+	e.meta.RowsPos.ColIndex, x = e.getColumnIndexClosestToCursorXPosition(e.meta.RowsPos.RowIndex, indexOfLogicalRow, col)
 	// e.meta.RowsPos.ColIndex, x = 0, 0
 	// e.meta.RowsPos.ColIndex = 0
 
@@ -445,6 +448,7 @@ func (e *Editorleaf) MoveCursorNextLine() {
 
 // Move cursor to the previous row.
 func (e *Editorleaf) MoveCursorPrevLine() {
+	col := e.verticalColumn()
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
 
 	// What index number in logical row?
@@ -463,7 +467,7 @@ func (e *Editorleaf) MoveCursorPrevLine() {
 		indexOfLogicalRow--
 	}
 
-	e.meta.RowsPos.ColIndex, x = e.getColumnIndexClosestToCursorXPosition(e.meta.RowsPos.RowIndex, indexOfLogicalRow, e.meta.PrevScreenPos.Col)
+	e.meta.RowsPos.ColIndex, x = e.getColumnIndexClosestToCursorXPosition(e.meta.RowsPos.RowIndex, indexOfLogicalRow, col)
 
 	e.moveCursor(x, y-1)
 }
@@ -486,7 +490,7 @@ func (e *Editorleaf) MoveCursorEndOfLine() {
 
 	// cursor display position x
 	e.meta.ScreenPos.Col = e.bsArray.Boundary(e.meta.RowsPos.RowIndex, lastIndexOfLogicalRow).LogicalRowWidth
-	e.meta.PrevScreenPos.Col = e.meta.ScreenPos.Col
+	e.rememberColumn() // (LogicalRowWidth counts the LF and the hanging indent)
 }
 
 // Move cursor to the beginning of the line.
@@ -524,7 +528,7 @@ func (e *Editorleaf) MoveCursorBeginningOfLine() {
 		e.meta.ScreenPos.Row -= nowIndexOfLogicalRow - newIndexOfLogicalRow
 	}
 
-	e.meta.PrevScreenPos.Col = e.meta.ScreenPos.Col
+	e.rememberColumn() // (indentedWidth counts a tab as one cell)
 }
 
 // Move cursor to the end of logical the line.
@@ -554,7 +558,7 @@ func (e *Editorleaf) MoveCursorEndOfLogicalLine() {
 		e.meta.ScreenPos.Col = 0
 	}
 
-	e.meta.PrevScreenPos.Col = e.meta.ScreenPos.Col
+	e.rememberColumn()
 }
 
 // clampColumnIndexToRow keeps a byte column within the row and moves it back
@@ -599,6 +603,8 @@ func (e *Editorleaf) MoveCursorBeginningOfLogicalLine() {
 		bo := e.bsArray.Boundary(e.meta.RowsPos.RowIndex, nowIndexOfLogicalRow-1)
 		e.meta.RowsPos.ColIndex = bo.StartLogicalRowByteIndex
 		e.meta.ScreenPos.Row--
+		e.meta.ScreenPos.Col = 0
+		e.meta.PrevScreenPos.Col = 0 // (was not saved here)
 		return
 	}
 	e.meta.RowsPos.ColIndex = bo.StartLogicalRowByteIndex
@@ -611,6 +617,7 @@ func (e *Editorleaf) MoveCursorBeginningOfFile() {
 	e.meta.RowsPos.ColIndex = 0
 	e.meta.ScreenPos.Row = 0
 	e.meta.ScreenPos.Col = 0
+	e.meta.PrevScreenPos.Col = 0 // (was not saved here)
 }
 
 // moveCursorToEndOfContent puts the cursor at the end of the last row without
@@ -645,11 +652,12 @@ func (e *Editorleaf) MoveCursorEndOfFile() {
 	e.meta.ScreenPos.Col = lastBs.LogicalRowWidth - 1            // left of the LF or EOF
 	e.meta.ScreenPos.Row = e.editArea.Height - e.verticalThreshold
 
-	e.meta.PrevScreenPos.Col = e.meta.ScreenPos.Col
+	e.rememberColumn() // (LogicalRowWidth counts the hanging indent)
 }
 
 // Move view 'n' lines forward only if it's possible.
 func (e *Editorleaf) MoveViewHalfForward() {
+	col := e.verticalColumn()
 	n := e.screen.Height / 2
 
 	logicalRowIndex := e.bsArray.GetIndexOfLogicalRow(
@@ -701,12 +709,13 @@ func (e *Editorleaf) MoveViewHalfForward() {
 		e.getColumnIndexClosestToCursorXPosition(
 			e.meta.RowsPos.RowIndex,
 			logicalRowIndex,
-			e.meta.PrevScreenPos.Col,
+			col,
 		)
 }
 
 // Move view 'n' lines backward only if it's possible.
 func (e *Editorleaf) MoveViewHalfBackward() {
+	col := e.verticalColumn()
 	n := e.screen.Height / 2
 
 	logicalRowIndex := e.bsArray.GetIndexOfLogicalRow(
@@ -754,7 +763,7 @@ func (e *Editorleaf) MoveViewHalfBackward() {
 		e.getColumnIndexClosestToCursorXPosition(
 			e.meta.RowsPos.RowIndex,
 			logicalRowIndex,
-			e.meta.PrevScreenPos.Col,
+			col,
 		)
 }
 
@@ -816,30 +825,6 @@ func (e *Editorleaf) DeleteRuneBackward() {
 	}
 
 	e.meta.RowsPos = start
-	e.meta.PrevScreenPos.Col = start.ColIndex
-
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	count := stop.RowIndex - start.RowIndex
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearRow(start.RowIndex)
-		if count > 0 {
-			e.bsArray.Delete(start.RowIndex+1, count)
-		}
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true
-			}
-			ed.bsArray.ClearRow(start.RowIndex)
-			if count > 0 {
-				ed.bsArray.Delete(start.RowIndex+1, count)
-			}
-
-			return true
-		})
-	}
 
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
 		Class:  editbuffer.DELETE_BACKWARD,
@@ -848,6 +833,7 @@ func (e *Editorleaf) DeleteRuneBackward() {
 		Data:   removed,
 	}, true)
 	e.syncCursorAndBufferForEdit(DELETE, start, stop)
+	e.rememberColumn() // (it was the byte index)
 }
 
 // If at the EOL, move contents of the next line to the end of the current line,
@@ -870,33 +856,9 @@ func (e *Editorleaf) DeleteRune() {
 		return
 	}
 
-	e.meta.PrevScreenPos.Col = start.ColIndex
-
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	count := stop.RowIndex - start.RowIndex
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearRow(start.RowIndex)
-		if count > 0 {
-			e.bsArray.Delete(start.RowIndex+1, count)
-		}
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true
-			}
-			ed.bsArray.ClearRow(start.RowIndex)
-			if count > 0 {
-				ed.bsArray.Delete(start.RowIndex+1, count)
-			}
-
-			return true
-		})
-	}
-
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{Class: editbuffer.DELETE, Before: start, After: start, Data: removed}, true)
 	e.syncCursorAndBufferForEdit(DELETE, stop, start)
+	e.rememberColumn() // (it was the byte index)
 }
 
 func (e *Editorleaf) Autoindent() {
@@ -940,22 +902,6 @@ func (e *Editorleaf) BackwardKillLine() {
 		return
 	}
 
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearRow(e.meta.RowsPos.RowIndex)
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true
-			}
-			ed.bsArray.ClearRow(e.meta.RowsPos.RowIndex)
-
-			return true
-		})
-	}
-
 	e.syncCursorAndBufferForEdit(DELETE, start, e.meta.RowsPos)
 
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
@@ -995,25 +941,8 @@ func (e *Editorleaf) KillLine() {
 		return
 	}
 
-	e.meta.PrevScreenPos.Col = e.meta.RowsPos.ColIndex
-
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearRow(e.meta.RowsPos.RowIndex)
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true
-			}
-			ed.bsArray.ClearRow(e.meta.RowsPos.RowIndex)
-
-			return true
-		})
-	}
-
 	e.syncCursorAndBufferForEdit(DELETE, e.meta.RowsPos, stop)
+	e.rememberColumn() // (it was the byte index)
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
 		Class:  editbuffer.DELETE,
 		Before: e.meta.RowsPos,
@@ -1110,24 +1039,6 @@ func (e *Editorleaf) deleteRegion(start, stop editbuffer.RowsPos) editbuffer.Row
 		return nil
 	}
 
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearRow(start.RowIndex)
-		e.bsArray.Delete(start.RowIndex+1, stop.RowIndex-start.RowIndex)
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true
-			}
-			ed.bsArray.ClearRow(start.RowIndex)
-			ed.bsArray.Delete(start.RowIndex+1, stop.RowIndex-start.RowIndex)
-
-			return true
-		})
-	}
-
 	e.syncCursorAndBufferForEdit(DELETE, start, stop)
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
 		// 2026-10-03 Crash 修正
@@ -1140,6 +1051,7 @@ func (e *Editorleaf) deleteRegion(start, stop editbuffer.RowsPos) editbuffer.Row
 	}, true)
 
 	e.meta.RowsPos = start
+	e.rememberColumn()
 	return removed
 }
 
@@ -1187,6 +1099,7 @@ func (e *Editorleaf) Undo() {
 	}
 
 	ag := e.editBuffer.UndoAction.Undo()
+	defer e.rememberColumn() // the cursor goes to where the change was
 	if ag == nil {
 		return
 	}
@@ -1208,10 +1121,6 @@ func (e *Editorleaf) Undo() {
 			)
 			e.meta.RowsPos = a.Before
 
-			// Undo による行構造の変化を各 Editorleaf の bsArray に反映する。
-			// Apply the row-structure changes caused by the undo operation to each Editorleaf's bsArray.
-			e.rebuildBufferState(a.Before, a.After, editbuffer.DELETE)
-
 		case editbuffer.DELETE:
 			gelog.Debug("Undo DELETE", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
 
@@ -1223,10 +1132,8 @@ func (e *Editorleaf) Undo() {
 			)
 
 			// DELETE is recorded with After == Before (DeleteRune, KillLine): the
-			// extent of what is put back is in Data. With a.After here no row was
-			// counted when a newline came back, the layouts of all the rows below
-			// stayed one row off, and a row was drawn as the next one when the
-			// two had the same length. Redo takes the extent from Data too.
+			// extent of what is put back is in Data, so the cursors are moved by
+			// that. Redo takes the extent from Data too.
 			end := e.cursorAfterDelete(a)
 
 			e.syncCursorAndBufferForEdit(
@@ -1235,15 +1142,11 @@ func (e *Editorleaf) Undo() {
 				end,
 			)
 
-			// Undo による行構造の変化を各 Editorleaf の bsArray に反映する。
-			// Apply the row-structure changes caused by the undo operation to each Editorleaf's bsArray.
-			e.rebuildBufferState(a.Before, end, editbuffer.INSERT)
-
 			e.meta.RowsPos = a.Before
 
 		case editbuffer.DELETE_BACKWARD:
 			gelog.Debug("Undo DELETE_BACKWARD", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
-			// insertRows は内部でカーソル移動・bsArray.Insert・sync を行うので使わない
+			// insertRows は内部でカーソル移動・sync を行うので使わない
 			e.editBuffer.InsertRegion(
 				a.After.RowIndex,
 				a.After.ColIndex,
@@ -1251,7 +1154,6 @@ func (e *Editorleaf) Undo() {
 			)
 
 			e.syncCursorAndBufferForEdit(INSERT, a.After, a.Before)
-			e.rebuildBufferState(a.After, a.Before, editbuffer.INSERT)
 
 			// バックスペース前のカーソル位置(= 削除範囲の末尾)に戻す。
 			// sync で調整された後に明示的に設定する。
@@ -1273,6 +1175,7 @@ func (e *Editorleaf) Redo() {
 	}
 
 	ag := e.editBuffer.UndoAction.Redo()
+	defer e.rememberColumn() // the cursor goes to where the change was
 	if ag == nil {
 		return
 	}
@@ -1285,10 +1188,9 @@ func (e *Editorleaf) Redo() {
 			gelog.Debug("Redo INSERT", "a", a.Data.JoinString([]byte{'\n'}))
 			e.meta.RowsPos = a.Before
 
-			// insertRows does all of it: the text, the boundaries of every
-			// editor (ClearRow, Insert) and syncCursorAndBufferForEdit. Doing
-			// the last two here again counted the new rows twice, so the
-			// layouts of the rows below moved down by that many rows.
+			// insertRows does all of it: the text and
+			// syncCursorAndBufferForEdit (the layouts follow the change
+			// listener, layout_change.go).
 			e.insertRows(a.Data, false)
 
 			e.meta.RowsPos = a.After
@@ -1298,9 +1200,6 @@ func (e *Editorleaf) Redo() {
 			e.meta.RowsPos = a.Before
 			e.editBuffer.RemoveRegion(a.After, a.Before)
 			e.syncCursorAndBufferForEdit(DELETE, a.After, a.Before)
-
-			// before=start(After), after=end(Before) の順にする
-			e.rebuildBufferState(a.After, a.Before, editbuffer.DELETE)
 
 			e.meta.RowsPos = a.After // a.Before ではない
 
@@ -1318,10 +1217,6 @@ func (e *Editorleaf) Redo() {
 				a.Before,
 				cursor,
 			)
-
-			// Undo による行構造の変化を各 Editorleaf の bsArray に反映する。
-			// Apply the row-structure changes caused by the undo operation to each Editorleaf's bsArray.
-			e.rebuildBufferState(a.Before, cursor, editbuffer.DELETE)
 
 			e.meta.RowsPos = a.After
 
@@ -1351,35 +1246,6 @@ func (e *Editorleaf) cursorAfterDelete(a *editbuffer.EditAction) editbuffer.Rows
 	return cursor
 }
 
-// Apply the row-structure changes caused by the undo operation to each Editorleaf's bsArray.
-// Undo による行構造の変化を各 Editorleaf の bsArray に反映する。
-func (e *Editorleaf) rebuildBufferState(before, after editbuffer.RowsPos, class editbuffer.ActionClass) {
-	tree.ForEachLeafAll(func(l tree.Leaf) bool {
-		ed, ok := l.(*Editorleaf)
-		if !ok {
-			return true
-		}
-
-		var start int
-		count := after.RowIndex - before.RowIndex
-		if before.ColIndex == 0 && after.ColIndex == 0 { // 行単位
-			start = before.RowIndex
-		} else {
-			ed.bsArray.ClearRow(before.RowIndex)
-			start = before.RowIndex + 1
-		}
-		if count > 0 {
-			if class == editbuffer.INSERT {
-				ed.bsArray.Insert(start, count)
-			} else {
-				ed.bsArray.Delete(start, count)
-			}
-		}
-
-		return true
-	})
-}
-
 // --------------------
 // Other
 // --------------------
@@ -1391,31 +1257,15 @@ func (e *Editorleaf) rebuildBufferState(before, after editbuffer.RowsPos, class 
 func (e *Editorleaf) SetRowsPos(c editbuffer.RowsPos) {
 	e.meta.RowsPos = c
 	e.meta.ClampRowsPos(e.editBuffer)
+	e.rememberColumn() // a jump: the column is where it lands
 }
 
 func (e *Editorleaf) SetRows(r editbuffer.Rows_) {
 	gelog.Debug("SetRows", "r", r)
 	e.editBuffer.SetRows(r)
 	e.bsArray.editor = e
-
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearAll()
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true
-			}
-			// 同一ファイルが編集対象
-			if ed.editBuffer == e.editBuffer {
-				ed.bsArray.ClearAll()
-			}
-
-			return true
-		})
-	}
+	// SetRows emits ChangeReset: every pane of the buffer drops its
+	// layouts in its change listener (layout_change.go).
 }
 
 func (e *Editorleaf) RowsLength() int {
@@ -1484,6 +1334,13 @@ func SplitRows(data []byte) (editbuffer.Rows_, error) {
 }
 
 func (e *Editorleaf) insertRows(data editbuffer.Rows_, enableUndo bool) {
+	// Nothing to insert (an empty string): the buffer, the cursor, the marks
+	// and the undo history stay as they are. An empty INSERT in the history
+	// made the buffer "modified" although nothing changed.
+	if len(data) == 0 || (len(data) == 1 && len(data[0]) == 0) {
+		return
+	}
+
 	beforeCursor := e.meta.RowsPos
 
 	// treesitter
@@ -1500,24 +1357,6 @@ func (e *Editorleaf) insertRows(data editbuffer.Rows_, enableUndo bool) {
 	// 正確に更新するには論理行の計算が必要
 	// e.meta.Cy += data.Length() - 1
 
-	// Release Boundaries
-	// The minibuffer does not belong to the tree, so clear the boundary here.
-	if e.mode == ModeMinibuffer {
-		e.bsArray.ClearRow(beforeCursor.RowIndex)
-		e.bsArray.Insert(beforeCursor.RowIndex+1, data.Length()-1)
-	} else {
-		tree.ForEachLeafAll(func(l tree.Leaf) bool {
-			ed, ok := l.(*Editorleaf)
-			if !ok {
-				return true // continue
-			}
-			ed.bsArray.ClearRow(beforeCursor.RowIndex)
-			ed.bsArray.Insert(beforeCursor.RowIndex+1, data.Length()-1)
-
-			return true // continue
-		})
-	}
-
 	if enableUndo {
 		e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
 			Class:  editbuffer.INSERT,
@@ -1527,6 +1366,7 @@ func (e *Editorleaf) insertRows(data editbuffer.Rows_, enableUndo bool) {
 		}, true)
 	}
 	e.syncCursorAndBufferForEdit(INSERT, beforeCursor, e.meta.RowsPos)
+	e.rememberColumn() // typing moves the cursor horizontally too
 
 	// コメントアウトされた部分は、将来的に必要な場合に対応
 	// -1 insert
@@ -1587,30 +1427,70 @@ func (e *Editorleaf) CharInfoOnCursor() (rune, string) {
 	return ch, str
 }
 
-// The provided Go function getColumnIndexClosestToCursorXPosition calculates the column index (colIndex) and the cursor's horizontal position (cx) in the logical row at a specific horizontal cursor position (cursorXPos).
-// It does so by decoding the UTF-8 runes in the row and accumulating their widths until it reaches or surpasses cursorXPos. Here's an explanation of the code
-// この関数 getColumnIndexClosestToCursorXPosition は、特定の水平カーソル位置 (cursorXPos) に最も近い論理行のカラムインデックス (colIndex) とカーソル位置 (cx) を計算します。
-// この処理は、行内の UTF-8 ルーンをデコードし、それらの幅を累積して cursorXPos に到達または超えるまで続けます。
-func (e *Editorleaf) getColumnIndexClosestToCursorXPosition(rowIndex, indexOfLogicalRow, cursorXPos int) (colIndex, cx int) {
-	// Get the boundaries of the logical row within the physical row.
-	bo := e.bsArray.Boundary(rowIndex, indexOfLogicalRow)
-	// Get the line content for the specified rowIndex.
-	row := e.editBuffer.Rows().Row(rowIndex)
-	// Initialize colIndex to the start index of the logical row.
-	for colIndex = bo.StartLogicalRowByteIndex; ; {
-		// Decode the next rune starting from colIndex.
-		ch, size := utf8.DecodeRune((*row)[colIndex:])
-		// Get the display width of the rune.
-		w := e.locale.RuneWidth(ch)
-		// Check if adding the width of the rune exceeds cursorXPos or if colIndex reaches the end of the logical row.
-		if cx+w > cursorXPos || colIndex+size >= bo.StopLogicalRowByteIndex {
-			return colIndex, cx
-		}
-		// Update the horizontal cursor position.
-		cx += w
-		// Advance colIndex by the size of the decoded rune.
-		colIndex += size
+// rememberColumn saves the column the cursor is in now as the one the
+// vertical movements keep (PrevScreenPos.Col). Call it when the cursor was
+// moved horizontally, jumped, or the text at the cursor was edited (typing
+// moves the cursor too).
+//
+// The column is the one the layout gives (layoutCell.twl: tabs, wide
+// characters and control codes have their widths, and the hanging indent of
+// a wrapped logical row is not counted), the same one drawEditorleaf shows
+// the cursor at and getColumnIndexClosestToCursorXPosition goes back from.
+// When there is no layout yet (no edit area), the column is left to be taken
+// at the next vertical movement (buffer.ColumnUnknown).
+func (e *Editorleaf) rememberColumn() {
+	if e.meta == nil || e.editBuffer == nil {
+		return
 	}
+	e.meta.PrevScreenPos.Col = buffer.ColumnUnknown
+	p := e.meta.RowsPos
+	if p.RowIndex < 0 || p.RowIndex >= e.RowsLength() || e.editArea.Width-e.lineNumberWidth <= 0 {
+		return
+	}
+	if x, _, err := e.bsArray.CursorPositionOnScreenLogicalRow(p.RowIndex, p.ColIndex); err == nil {
+		e.meta.PrevScreenPos.Col = x
+	}
+}
+
+// verticalColumn is the column a vertical movement keeps. Call it before the
+// cursor is moved: an unknown column is taken from where the cursor is.
+func (e *Editorleaf) verticalColumn() int {
+	if e.meta.PrevScreenPos.Col < 0 {
+		e.rememberColumn()
+	}
+	return max(e.meta.PrevScreenPos.Col, 0)
+}
+
+// getColumnIndexClosestToCursorXPosition returns the character of the logical
+// row indexOfLogicalRow of the row rowIndex that is at the column cursorXPos
+// (in the units of rememberColumn), or the last one of the logical row when
+// the column is beyond it, and the column where that character starts.
+//
+// The widths are those of the layout. They used to be counted here with
+// locale.RuneWidth, which does not know the width of a tab (it depends on
+// where the tab is) nor that of a control code (^X): on such rows the cursor
+// did not come back to the column it was in.
+func (e *Editorleaf) getColumnIndexClosestToCursorXPosition(rowIndex, indexOfLogicalRow, cursorXPos int) (colIndex, cx int) {
+	// Get the boundaries of the logical row within the physical row (and
+	// the layout of the row with them).
+	bo := e.bsArray.Boundary(rowIndex, indexOfLogicalRow)
+	cache := e.bsArray.rows[rowIndex].RuneWidthCache
+
+	colIndex = bo.StartLogicalRowByteIndex
+	cx = int(cache[colIndex].twl)
+	for p := colIndex; p < bo.StopLogicalRowByteIndex && p < len(cache); {
+		c := cache[p]
+		if c.size == 0 {
+			p++ // a continuation byte
+			continue
+		}
+		if int(c.twl) > cursorXPos {
+			break // the previous character covers the column
+		}
+		colIndex, cx = p, int(c.twl)
+		p += int(c.size)
+	}
+	return colIndex, cx
 }
 
 // Return content widthout special charactor

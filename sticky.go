@@ -78,7 +78,7 @@ func (e *Editorleaf) drawSticky(ctx context.Context) {
 		// A one row edit area: drawLine stops after the first screen row of
 		// the row, and everything it paints lands on screen row i.
 		e.editArea = screen.Rect{X: area.X, Y: area.Y + i, Width: area.Width, Height: 1}
-		if _, canceled := e.drawLine(ctx, 0, h, -1, true); canceled {
+		if _, canceled := e.drawLine(ctx, 0, h, -1); canceled {
 			return
 		}
 	}

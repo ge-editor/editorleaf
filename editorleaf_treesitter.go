@@ -26,6 +26,9 @@ func (e *Editorleaf) InitTreesitter() {
 	// reused, so none of this reparses anything.
 	e.WillCloseTreesitter()
 
+	// The layout cache follows every edit of the buffer (layout_change.go).
+	e.layoutUnsubscribe = e.editBuffer.AddChangeListener(e.onBufferChangeForLayout)
+
 	e.syntaxUnsubscribe = syntax.Subscribe(
 		e.editBuffer,
 		e.meta.HighlightLayer,
@@ -98,6 +101,10 @@ func (e *Editorleaf) WillCloseTreesitter() {
 	if e.searchUnsubscribe != nil {
 		e.searchUnsubscribe()
 		e.searchUnsubscribe = nil
+	}
+	if e.layoutUnsubscribe != nil {
+		e.layoutUnsubscribe()
+		e.layoutUnsubscribe = nil
 	}
 }
 

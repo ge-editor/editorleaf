@@ -71,6 +71,14 @@ type EditAction struct {
 	NoJoin bool
 }
 
+// IsNoop reports whether the action changes nothing: it inserts or deletes
+// no text (Data has no rows, or one empty row). Such an action must not be
+// recorded: it would move the history away from the saved state, and the
+// buffer would be "modified" although its text is the same.
+func (a *EditAction) IsNoop() bool {
+	return a == nil || len(a.Data) == 0 || (len(a.Data) == 1 && len(a.Data[0]) == 0)
+}
+
 func (a *EditAction) Clone() *EditAction {
 	if a == nil {
 		return nil
@@ -88,24 +96,24 @@ func (a *EditAction) Clone() *EditAction {
 // modifications to the original group do not affect the undo stack.
 // The copy is shallow with respect to fields contained in EditAction.
 func (u *UndoStack) PushActionGroup(ag *actionGroup) {
-	if ag == nil || len(ag.actions) == 0 {
+	if ag == nil {
 		return
 	}
 
-	u.clearRedo()
-
-	copied := &actionGroup{
-		actions: make([]*EditAction, len(ag.actions)),
-	}
-
-	for i, ea := range ag.actions {
-		if ea == nil {
+	copied := &actionGroup{}
+	for _, ea := range ag.actions {
+		if ea.IsNoop() { // nil too
 			continue
 		}
 
 		actionCopy := *ea
-		copied.actions[i] = &actionCopy
+		copied.actions = append(copied.actions, &actionCopy)
 	}
+	if len(copied.actions) == 0 {
+		return // nothing changed: the history (and the saved state) stays
+	}
+
+	u.clearRedo()
 
 	u.stack = append(u.stack, copied)
 	u.index++
@@ -120,7 +128,7 @@ func (u *UndoStack) PushActionGroup(ag *actionGroup) {
 // Data is also copied to prevent the undo stack from sharing mutable
 // row data with the caller.
 func (u *UndoStack) PushAction(a *EditAction, beAbleToJoin bool) {
-	if a == nil {
+	if a.IsNoop() { // nil too: nothing changed, nothing to undo
 		return
 	}
 

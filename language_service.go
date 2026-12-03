@@ -89,14 +89,60 @@ type CompletionItem struct {
 	// import. Only those that lie entirely above the line of Edit are
 	// applied; they cannot disturb the cursor beyond a number of lines.
 	Additional []TextEdit
+
+	// Documentation is the documentation of the item as plain text, "" if
+	// there is none yet. Resolve, when not nil, asks the language server
+	// for it (it may send it only on request); done is called later on the
+	// UI goroutine.
+	Documentation string
+	Resolve       func(done func(doc string, err error))
 }
 
-// CompletionPicker lets the user choose among items and calls accept with
-// the chosen one (or does not call it if the user cancels). prefix is the
-// identifier already typed before the cursor, a good initial filter. The
-// application installs it with SetCompletionPicker; the user interface is
-// not editorleaf's concern.
-type CompletionPicker func(prefix string, items []CompletionItem, accept func(CompletionItem))
+// CompletionTriggerer is implemented by a LanguageService whose language
+// servers start completion when one of their trigger characters (such as
+// "." or "::") is typed. It is optional.
+type CompletionTriggerer interface {
+	// CompletionTriggerCharacters returns the trigger characters for eb;
+	// nil if it has none (no language server, or one that is not ready).
+	CompletionTriggerCharacters(eb *editbuffer.EditBuffer) []string
+
+	// CompleteTriggered is Complete for a completion that typing trigger
+	// started.
+	CompleteTriggered(eb *editbuffer.EditBuffer, pos editbuffer.RowsPos, trigger string, done func(items []CompletionItem, err error))
+}
+
+// CompletionRequest is what the completion picker is given.
+type CompletionRequest struct {
+	// Prefix is the identifier already typed before the cursor, the
+	// initial filter.
+	Prefix string
+
+	// Items are the candidates, in the server's order of preference.
+	Items []CompletionItem
+
+	// Auto is set when typing a trigger character started the completion:
+	// the user did not ask for it and goes on typing.
+	Auto bool
+
+	// Anchor returns the screen cell where Prefix begins in the editor, as
+	// it was last drawn: the list is shown next to it, and follows it.
+	// ok is false when the editor has no cursor on the screen.
+	Anchor func() (x, y int, ok bool)
+
+	// Accept applies the chosen item.
+	Accept func(CompletionItem)
+
+	// Type puts text at the cursor of the editor: what was typed into the
+	// filter, after Prefix, when the completion is given up, so that it is
+	// not lost.
+	Type func(text string)
+}
+
+// CompletionPicker lets the user choose among req.Items and calls
+// req.Accept with the chosen one (or does not call it if the user cancels).
+// The application installs it with SetCompletionPicker; the user interface
+// is not editorleaf's concern.
+type CompletionPicker func(req CompletionRequest)
 
 var completionPicker CompletionPicker
 

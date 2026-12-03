@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/ge-editor/editorleaf/buffer"
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore/tree"
 )
@@ -54,5 +55,6 @@ func (e *Editorleaf) UnmarshalWorkspaceData(data json.RawMessage) error {
 	e.setBuffer(eb, meta)
 	e.meta.RowsPos = state.Cursor
 	e.meta.ClampRowsPos(eb)
+	e.meta.PrevScreenPos.Col = buffer.ColumnUnknown // taken at the next vertical movement
 	return nil
 }

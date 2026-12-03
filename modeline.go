@@ -11,6 +11,23 @@ import (
 	"github.com/ge-editor/utils"
 )
 
+// modelineWorkspaceName is the first part of the mode line: the workspace and,
+// in a wide pane, the RootTree.
+func (e *Editorleaf) modelineWorkspaceName() string {
+	wsName := ""
+	ws := workspace.Current()
+	if ws != nil {
+		wsName = " [" + ws.Name
+	}
+	if e.viewArea.Width >= 80 {
+		tr := tree.CurrentRootTree()
+		if tr != nil {
+			wsName += "." + tr.Name
+		}
+	}
+	return wsName + "] "
+}
+
 func (e *Editorleaf) drawModeline() {
 	if e.mode != ModeEditor {
 		return
@@ -39,18 +56,7 @@ func (e *Editorleaf) drawModeline() {
 	}
 
 	// Workspace / RootTree
-	wsName := ""
-	ws := workspace.Current()
-	if ws != nil {
-		wsName = " [" + ws.Name
-	}
-	if e.viewArea.Width >= 80 {
-		tr := tree.CurrentRootTree()
-		if tr != nil {
-			wsName += "." + tr.Name
-		}
-	}
-	wsName += "] "
+	wsName := e.modelineWorkspaceName()
 	style := theme.ColorModelineInactive
 	if e.active {
 		style = theme.ColorModeLineActive1

@@ -53,6 +53,11 @@ type Field struct {
 	LabelWidth int
 	Editor     *Editorleaf
 	Hidden     bool // a hidden field takes no room and gets no focus
+
+	// Rows, when not 0, is the height the field asks for whatever its
+	// text (the form may still give it less): a field whose text changes
+	// often keeps the layout still.
+	Rows int
 }
 
 func NewSession(

@@ -234,6 +234,12 @@ func (e *Editorleaf) shellRegionCommand() *Command {
 				gecore.Echo.AddText("Shell command succeeded with no output")
 				return true, nil
 			}
+			if e.rangeTextIs(start, stop, out) {
+				// The region is not cut and put back: the buffer would
+				// become "modified" with the same text.
+				gecore.Echo.AddText("Shell command output is the same as the region")
+				return true, nil
+			}
 			e.killRegion(start, stop)
 			e.InsertString(out)
 			return true, nil

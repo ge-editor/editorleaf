@@ -158,7 +158,7 @@ func (bs *bufferSet) setStartPosition(line, col int) {
 
 	m := bs.PopMeta()
 	m.RowsPos = editbuffer.RowsPos{RowIndex: rowIndex, ColIndex: colIndex}
-	m.PrevScreenPos.Col = colIndex
+	m.PrevScreenPos.Col = ColumnUnknown // a byte index is not a column
 	if s := screen.Get(); s != nil {
 		m.ScreenPos.Row = (s.Height - 1) / 2 // like MoveCursorGoToLine: centered
 	}

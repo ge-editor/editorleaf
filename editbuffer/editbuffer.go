@@ -332,7 +332,10 @@ func (eb *EditBuffer) Save() (Result, error) {
 		}
 
 		formatted, err := (*eb.langMode).Formatting(sourceBytes)
-		if err == nil {
+		// A file that is formatted already is not replaced with itself:
+		// that told every listener (tree-sitter, the language server, the
+		// layouts) that the whole text had changed.
+		if err == nil && !bytes.Equal(formatted, sourceBytes) {
 			formattedRows := bytes.Split(
 				formatted,
 				NewlineTypeLF.Bytes(),

@@ -26,6 +26,11 @@ type Highlights struct {
 	Spans   []*SpanTemplate // guarded by mu; use the methods
 	Index   int
 	version atomic.Uint64 // bumped on every change of Spans
+
+	// maxEnd[i] is the latest End of Spans[0..i] (see Cursor). It is kept
+	// with Spans by every method that changes them, and like Spans it is
+	// replaced, never changed in place, where a reader may hold it.
+	maxEnd []editbuffer.RowsPos
 }
 
 func (h *Highlights) Version() uint64 { return h.version.Load() }
@@ -49,6 +54,14 @@ func (h *Highlights) AppendSpan(span *SpanTemplate) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.Spans = append(h.Spans, span)
+	m := editbuffer.RowsPos{}
+	if n := len(h.maxEnd); n > 0 {
+		m = h.maxEnd[n-1]
+	}
+	if s := spanOf(span); s != nil && posBefore(m, s.End) {
+		m = s.End
+	}
+	h.maxEnd = append(h.maxEnd, m)
 	h.version.Add(1)
 }
 
@@ -58,6 +71,7 @@ func (h *Highlights) SetSpans(spans []*SpanTemplate) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.Spans = spans
+	h.maxEnd = runningMaxEnd(spans)
 	h.version.Add(1)
 }
 
@@ -69,6 +83,7 @@ func (h *Highlights) SetSpan(index int, span *SpanTemplate) {
 		h.Spans = append(h.Spans, nil)
 	}
 	h.Spans[index] = span
+	h.maxEnd = runningMaxEnd(h.Spans)
 	h.version.Add(1)
 }
 
@@ -77,6 +92,7 @@ func (h *Highlights) Clear() {
 	defer h.mu.Unlock()
 	// A new slice, not Spans[:0]: a reader may still hold the old one.
 	h.Spans = nil
+	h.maxEnd = nil
 	h.version.Add(1)
 }
 

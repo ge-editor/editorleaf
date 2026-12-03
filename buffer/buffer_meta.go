@@ -46,11 +46,21 @@ func newMeta() *Meta {
 	}
 }
 
+// ColumnUnknown is PrevScreenPos.Col when the column was not known when the
+// cursor was put (a position restored before anything was laid out).
+const ColumnUnknown = -1
+
 type Meta struct {
 	RowsPos editbuffer.RowsPos
 
-	ScreenPos     screen.Cursor
-	PrevScreenPos screen.Cursor // Horizontal position of the cursor when vertically moving the cursor
+	ScreenPos screen.Cursor
+
+	// PrevScreenPos.Col is the column the vertical movements keep: the screen
+	// column of the cursor in its logical row (as the layout gives it, without
+	// the hanging indent), saved when the cursor moves horizontally or the text
+	// is edited. ColumnUnknown: take it from where the cursor is when it is
+	// needed (the layout was not there when the cursor was put).
+	PrevScreenPos screen.Cursor
 
 	LogicalPos     screen.Cursor
 	PrevLogicalPos screen.Cursor

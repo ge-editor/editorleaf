@@ -19,8 +19,7 @@ import (
 )
 
 func (e *Editorleaf) MoveToMarkPosition(m *mark.Mark) {
-	e.meta.RowsPos = m.RowsPos
-	e.meta.ClampRowsPos(e.editBuffer)
+	e.SetRowsPos(m.RowsPos) // clamped, and the column is saved
 }
 
 // sameMarkFile reports whether a mark's file is the file of the buffer. It is
