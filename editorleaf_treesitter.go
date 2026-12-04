@@ -2,6 +2,7 @@ package editorleaf
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/gdamore/tcell/v3"
 
@@ -77,6 +78,8 @@ func (e *Editorleaf) InitTreesitter() {
 func (e *Editorleaf) setBuffer(eb *editbuffer.EditBuffer, m *buffer.Meta) {
 	e.WillCloseTreesitter()
 	e.editBuffer, e.meta = eb, m
+	e.checkFoldsVersion()
+	e.startupFolds()
 	BufferSets.Touch(eb)
 	e.noteBufferShown()
 	e.bsArray.ClearAll()
@@ -144,27 +147,29 @@ func dispatchUI(fn func()) {
 	}
 } */
 
+// syntaxWakePending is set while a wake-up of the event loop for the queued
+// updates is in the queue: one is enough, however many updates come
+// (a language server sends many notifications at once). The loop clears it
+// when it takes the updates (ApplyPendingSyntaxUpdates).
+var syntaxWakePending atomic.Bool
+
 func postSyntaxUpdateWake() {
-	defer func() { _ = recover() }()
-
-	q := screen.Get().EventQ()
-
-	select {
-	case q <- tcell.NewEventResize(screen.Get().Size()):
-	default:
+	if !syntaxWakePending.CompareAndSwap(false, true) {
+		return // the one in the queue takes these updates too
 	}
-
-	// debug 用
-	// syntax highlighting の完了を通知する
-	select {
-	case q <- tcell.NewEventInterrupt("ge-syntax-update"):
-	default:
+	// A resize of the same size: the loop draws after it. Dropped (queue
+	// full, terminal given away, screen closed): the updates are taken
+	// with the next event.
+	s := screen.Get()
+	if s == nil || !s.Post(tcell.NewEventResize(s.Size())) {
+		syntaxWakePending.Store(false)
 	}
 }
 
 // ApplyPendingSyntaxUpdates runs queued highlight-layer changes on the UI
 // event loop. Call before handling an event so the following draw sees them.
 func ApplyPendingSyntaxUpdates() {
+	syntaxWakePending.Store(false) // an update queued from now on wakes the loop again
 	syntaxUIUpdates.Lock()
 	updates := syntaxUIUpdates.queue
 	syntaxUIUpdates.queue = nil

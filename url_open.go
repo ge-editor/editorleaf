@@ -184,6 +184,10 @@ func (e *Editorleaf) OpenURL() {
 	e.openURLString(url)
 }
 
+// OpenURLString opens url with the system's opener, as OpenURL does (when it
+// cannot, the URL goes to the kill buffer).
+func (e *Editorleaf) OpenURLString(url string) { e.openURLString(url) }
+
 func (e *Editorleaf) openURLString(url string) {
 	if err := openURL(url); err != nil {
 		gecore.Echo.AddText(fmt.Sprintf("Cannot open %s: %v (copied to the kill buffer)", url, err))

@@ -72,6 +72,21 @@ func (e *Editorleaf) BeginSearch() {
 	}
 }
 
+// ResumeSearch makes the search mode that BeginSearch started go on with the
+// last generation when that one was made with o (the search form opened
+// again with the text and the conditions it had): the next search for o
+// refreshes that generation instead of adding one that overlaps it. It
+// reports whether it did.
+func (e *Editorleaf) ResumeSearch(o search.Options) bool {
+	sr := e.meta.Search
+	gen, ok := sr.Gens.Current()
+	if !ok || gen.Options != o {
+		return false
+	}
+	sr.SessionGen = gen.ID
+	return true
+}
+
 // HasSearchResults reports whether any generation of results stays.
 func (e *Editorleaf) HasSearchResults() bool {
 	return e.meta.Search.Gens.Len() > 0

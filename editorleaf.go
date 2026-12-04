@@ -77,6 +77,7 @@ func newEditorLeaf() *Editorleaf {
 	}
 	e.bsArray = NewBoundariesArray(e)
 	e.InitTreesitter()
+	e.startupFolds()
 
 	return e
 }
@@ -137,6 +138,19 @@ type Editorleaf struct {
 	stickyDrawing bool
 
 	keyDispatcher *keychord.RootNode
+
+	// modeKeymaps are the keymaps of the language modes (RegisterModeKeymap)
+	// for this editor, by normalized mode name, made when first needed.
+	modeKeymaps map[string]*keychord.RootNode
+
+	// foldCache: see foldRanges. foldGen changes with the folds of the
+	// view, foldView is what they hide (fold.go).
+	foldCache foldCache
+	foldGen   uint64
+	foldView  foldView
+
+	// concealOff turns the concealing off (conceal.go).
+	concealOff bool
 
 	lineNumberWidth int
 
@@ -218,7 +232,8 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 	}
 
 	before := e.meta.RowsPos
-	s, res := e.keyDispatcher.Dispatch(ev)
+	// The keys of the language mode of the buffer come first.
+	s, res := e.dispatchKeymaps(ev)
 	switch res {
 	case keychord.DispatchNotFound:
 		// An unbound Ctrl/Alt/Meta combination is not text: do not insert
@@ -302,6 +317,7 @@ func (e *Editorleaf) Draw(ctx context.Context) bool {
 	if inTree {
 		gen = screen.RedrawGeneration() // before anything is read
 		e.refreshMarkHighlights()       // marks set elsewhere (another pane)
+		e.revealCursor()                // the cursor got into a folded range
 		if screen.PaneCellsIntact(e.shownFrame) && e.paneState(gen) == e.drawnState {
 			e.shownFrame = screen.Frame()
 			e.replayCursor()
@@ -354,9 +370,9 @@ func (e *Editorleaf) Kill(leaf tree.Leaf, isActive bool) tree.Leaf {
 		return true
 	})
 
-	// Save the cursor position of the file being closed.
+	// Save the view state (cursor position, folds) of the file being closed.
 	if BufferSets.BufferSet(killTargetBuf) != nil {
-		saveStateIfFile(killTargetBuf.GetPath(), e.meta.RowsPos)
+		saveStateIfFile(killTargetBuf, e.meta)
 	}
 
 	if shownElsewhere {
@@ -714,6 +730,9 @@ func (e *Editorleaf) setCellInEditArea(x, y int, style tcell.Style, ch rune, chW
 	if y < 0 || x < 0 || y >= e.editArea.Height || x >= e.editArea.Width-e.lineNumberWidth {
 		return
 	}
+	if chWidth == 0 {
+		return // takes no cell: a concealed character (conceal.go)
+	}
 
 	px := x + e.editArea.X + e.lineNumberWidth
 
@@ -909,9 +928,15 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	totalLogicalRowIfInHeight := 0
 	totalRowAboveCursor := -1
 	isAll := false
-	if e.meta.RowsPos.RowIndex <= Height || e.editBuffer.Rows().Length() <= Height {
+	// Folded rows are not drawn: what counts is the rows that are shown.
+	hiddenAbove := e.hiddenRowsBefore(e.meta.RowsPos.RowIndex)
+	shownRows := e.editBuffer.Rows().Length() - e.hiddenRowsBefore(e.editBuffer.Rows().Length())
+	if e.meta.RowsPos.RowIndex-hiddenAbove <= Height || shownRows <= Height {
 		isAll = true
 		for rowIndex := 0; rowIndex < e.editBuffer.Rows().Length(); rowIndex++ {
+			if e.rowHidden(rowIndex) {
+				continue
+			}
 			if rowIndex == e.meta.RowsPos.RowIndex {
 				totalRowAboveCursor = totalLogicalRowIfInHeight + Lcy
 			}
@@ -979,10 +1004,16 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 			return true
 		}
 	}
+	if e.foldedHeader(rowIndex) {
+		e.drawFoldMark(y, rowIndex)
+	}
 
 	// From the cursor position to up
 	rowIndex--
 	for ; rowIndex >= 0 && y >= 0; rowIndex-- {
+		if e.rowHidden(rowIndex) {
+			continue
+		}
 		if e.bsArray.NeedsCompute(rowIndex) {
 			_, canceled := e.drawLineWithCompute(ctx, y, rowIndex, -1, false)
 			if canceled {
@@ -994,6 +1025,9 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 		if canceled {
 			return true
 		}
+		if e.foldedHeader(rowIndex) {
+			e.drawFoldMark(y, rowIndex)
+		}
 	}
 
 	// From the cursor position to down
@@ -1001,6 +1035,9 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	y = Cy + (e.bsArray.laidOutLen(rowIndex) - Lcy)
 	rowIndex++
 	for ; rowIndex < e.RowsLength() && y < Height; rowIndex++ {
+		if e.rowHidden(rowIndex) {
+			continue
+		}
 		if e.bsArray.NeedsCompute(rowIndex) {
 			_, canceled := e.drawLineWithCompute(ctx, y, rowIndex, -1, true)
 			if canceled {
@@ -1011,6 +1048,9 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 			if canceled {
 				return true
 			}
+		}
+		if e.foldedHeader(rowIndex) {
+			e.drawFoldMark(y, rowIndex)
 		}
 		y += e.bsArray.laidOutLen(rowIndex)
 	}
@@ -1321,6 +1361,9 @@ func (e *Editorleaf) drawLineWithCompute(
 
 	runeWidth := make([]layoutCell, rowBytes)
 
+	// The concealed parts of the row take no cell (conceal.go).
+	concealRanges := e.concealRanges(rowIndex, []byte(rowSnapshot))
+
 	// Hanging indentation
 	indentWidth, bulletWidth, _ := e.detectHangingIndent(rowIndex)
 	hangingIndentWidth := indentWidth + bulletWidth
@@ -1401,6 +1444,10 @@ func (e *Editorleaf) drawLineWithCompute(
 				}
 				currentRef = refOf(span, isOnCursor)
 			}
+		}
+		if concealRanges != nil && currentCell.Class&(locale.EOF|locale.TAB|locale.NEWLINE) == 0 &&
+			concealed(concealRanges, bytePosOfRow) {
+			currentCell.Width = 0
 		}
 
 		if sx+currentCell.Width >= contentWidth-rightEdgeWrapMargin && locale.IsBreakpoint(prevPrevCell, prevCell, currentCell) { // ★★
@@ -1663,6 +1710,7 @@ func (e *Editorleaf) drawLineWithCompute(
 
 	//
 	e.bsArray.Set(rowIndex, bo, hangingIndentWidth, runeWidth)
+	e.bsArray.rows[rowIndex].Concealed = len(concealRanges) > 0
 
 	if isDraw {
 		// Trailing whitespace and marks

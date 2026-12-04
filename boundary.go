@@ -96,6 +96,11 @@ type RowLayout struct {
 
 	// HighlightStamp is the state the spans of RuneWidthCache reflect.
 	HighlightStamp highlightStamp
+
+	// Concealed is set when parts of the row were concealed in this layout
+	// (conceal.go): the layout is made again when that changes (the cursor
+	// comes to the row or leaves it).
+	Concealed bool
 }
 
 // --------------------
@@ -290,8 +295,11 @@ func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
 	// RuneWidthCache always includes one extra entry for LF or EOF.
 	// (A nil RuneWidthCache has length 0: it never matches.)
 	row := &b.rows[rowIndex] // not a copy of the RowLayout
-	return row.Boundaries == nil ||
-		len(row.RuneWidthCache) != r.Length()+1
+	if row.Boundaries == nil || len(row.RuneWidthCache) != r.Length()+1 {
+		return true
+	}
+	// Concealed parts that come or go (conceal.go).
+	return row.Concealed != (len(b.editor.concealRanges(rowIndex, []byte(*r))) > 0)
 }
 
 // laidOutLen is BoundariesLen for a row that the caller has just made sure

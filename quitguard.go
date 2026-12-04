@@ -115,7 +115,7 @@ func (qg *quitGuard) askNext() {
 		}
 	}
 	if meta != nil {
-		saveStateIfFile(buffSet.GetPath(), meta.RowsPos)
+		saveStateIfFile(buffSet.EditBuffer, meta)
 	}
 
 	if !buffSet.IsDirtyFlag() {

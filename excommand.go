@@ -78,6 +78,9 @@ func (e *Editorleaf) Commands() []excommand.ExCommand {
 		e.shellRegionCommand(),
 		e.shellInContentDirCommand(),
 	}
+	for _, c := range e.foldCommands() {
+		cmds = append(cmds, c)
+	}
 	// Commands of the mode of the buffer (go-install-tools for Go, ...).
 	return append(cmds, e.modeCommands()...)
 }

@@ -63,24 +63,31 @@ func (e *Editorleaf) drawModeline() {
 	}
 	draw(wsName, style)
 
-	// Read-only / Modified / File path
-	readonlyModified := "--"
-	if e.editBuffer.IsReadonly() && e.editBuffer.IsDirtyFlag() {
-		readonlyModified = "%*"
-	} else {
-		if e.editBuffer.IsReadonly() {
-			readonlyModified = "%%"
-		}
-		if e.editBuffer.IsDirtyFlag() {
-			readonlyModified = "**"
-		}
-	}
-
-	s := fmt.Sprintf(" %s %s", readonlyModified, e.editBuffer.GetDispPath())
 	style = theme.ColorModelineInactive
 	if e.active {
 		style = theme.ColorModeLineActive2
 	}
+	// Read-only / Modified / File path
+	// The file was deleted on disk (editbuffer.RefreshDeleted).
+	draw(" ", style)
+	if e.editBuffer.DeletedOnDisk() {
+		draw("DD", style.Foreground(theme.ColorModeLineDeleted))
+	} else {
+		readonlyModified := "--"
+		if e.editBuffer.IsReadonly() && e.editBuffer.IsDirtyFlag() {
+			readonlyModified = "%*"
+		} else {
+			if e.editBuffer.IsReadonly() {
+				readonlyModified = "%%"
+			}
+			if e.editBuffer.IsDirtyFlag() {
+				readonlyModified = "**"
+			}
+		}
+		draw(readonlyModified, style)
+	}
+
+	s := fmt.Sprintf(" %s", e.editBuffer.GetDispPath())
 	draw(s, style)
 
 	// Cursor position

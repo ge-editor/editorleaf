@@ -125,6 +125,9 @@ func (e *Editorleaf) stickyRows() []int {
 			continue
 		}
 		for ; r < h; r++ {
+			if e.rowHidden(r) {
+				continue // folded: not drawn
+			}
 			if e.bsArray.NeedsCompute(r) {
 				return nil
 			}
@@ -202,7 +205,11 @@ func (e *Editorleaf) stickyViewTop() (top, y0 int, ok bool) {
 
 	y := e.meta.ScreenPos.Row - lcy
 	for y > 0 && row > 0 {
-		row--
+		prev := e.prevVisibleRow(row) // over folded rows
+		if prev < 0 {
+			break
+		}
+		row = prev
 		if e.bsArray.NeedsCompute(row) {
 			return 0, 0, false
 		}

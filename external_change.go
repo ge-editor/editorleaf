@@ -7,6 +7,7 @@ import (
 
 	"github.com/gdamore/tcell/v3"
 
+	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/tree"
 	"github.com/ge-editor/keychord"
@@ -32,30 +33,54 @@ func activeEditor() *Editorleaf {
 }
 
 // ActiveFileChangedOnDisk reports whether CheckExternalChange has something
-// to ask: the file of the active editor was changed by another program and
-// nothing else is being asked right now. It only looks at the file, so it
-// can be called often. Call it with the UI locked.
+// to ask: the file of the active editor was changed or deleted by another
+// program and nothing else is being asked right now. It only looks at the
+// file, so it can be called often. Call it with the UI locked.
 func ActiveFileChangedOnDisk() bool {
 	if MinibufferManager().IsActive() {
 		return false
 	}
 	e := activeEditor()
-	return e != nil && e.editBuffer.ChangedOnDisk()
+	return e != nil && (e.editBuffer.DeletionUntold() || e.editBuffer.ChangedOnDisk())
 }
 
-// CheckExternalChange asks whether to reload the file of the active editor
-// when another program changed it. Call it on the UI goroutine, and only when
-// nothing else owns the keys (no mode is active).
+// RefreshDeletedFiles looks whether the files of the buffers are still on
+// disk (editbuffer.RefreshDeleted), and reports whether one of them was
+// deleted or came back since the last look: the mode lines that show it must
+// be drawn again. One stat per buffer read from a file. Call it with the UI
+// locked.
+func RefreshDeletedFiles() bool {
+	if BufferSets == nil {
+		return false
+	}
+	changed := false
+	for _, bs := range *BufferSets {
+		if bs != nil && bs.EditBuffer != nil && bs.RefreshDeleted() {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// CheckExternalChange tells that the file of the active editor was deleted
+// by another program, or asks whether to reload it when it was changed. Call
+// it on the UI goroutine, and only when nothing else owns the keys (no mode is
+// active).
 //
 // The question is asked once for a change: whatever the answer is (also C-g),
 // the file is not asked about again until it changes once more. ESC x
-// reload-file reloads it later.
+// reload-file reloads it later. A deletion is told once too (until the file
+// comes back and is deleted again); the mode line marks it meanwhile.
 func CheckExternalChange() {
 	if !ActiveFileChangedOnDisk() {
 		return
 	}
 	e := activeEditor()
 	eb := e.editBuffer
+	if eb.DeletionUntold() {
+		tellDeleted(eb)
+		return
+	}
 	eb.IgnoreDiskChange()
 
 	base := filepath.Base(eb.GetPath())
@@ -81,6 +106,33 @@ func CheckExternalChange() {
 					WithStyle(theme.ColorEchoYellow)
 			}
 			return "", keychord.DispatchExecuted
+		})
+	})
+	mb.Start(session, func(result keychord.KeyDispatchTransition) {})
+}
+
+// tellDeleted tells in the minibuffer that the file of eb was deleted on
+// disk, and waits for Enter (or C-g), so that it is not missed: the buffer
+// is all that is left of the file, and closing it unmodified would lose it.
+func tellDeleted(eb *editbuffer.EditBuffer) {
+	eb.MarkDeletionTold()
+
+	base := filepath.Base(eb.GetPath())
+	prompt := fmt.Sprintf("%s was deleted on disk. The buffer still has its text; saving writes the file again. Press Enter: ", base)
+	if eb.IsDirtyFlag() {
+		prompt = fmt.Sprintf("%s was deleted on disk. The buffer still has its text and unsaved changes; saving writes the file again. Press Enter: ", base)
+	}
+
+	keychord.ResetAllRootNodes()
+
+	mb := MinibufferManager()
+	session := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
+		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
+			if ev.Key() == tcell.KeyEnter {
+				mb.Close()
+				gecore.Echo.AddText("Deleted on disk: " + eb.GetPath()).WithStyle(theme.ColorEchoYellow)
+			}
+			return "", keychord.DispatchExecuted // other keys wait
 		})
 	})
 	mb.Start(session, func(result keychord.KeyDispatchTransition) {})

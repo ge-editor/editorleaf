@@ -25,6 +25,7 @@ import "github.com/ge-editor/editorleaf/editbuffer"
 // registered by InitTreesitter, together with the other per-pane listeners.
 func (e *Editorleaf) onBufferChangeForLayout(c editbuffer.Change) {
 	e.bsArray.applyChange(c)
+	e.shiftFolds(c) // the folds of the view follow the text too (fold.go)
 }
 
 // applyChange updates the cached layouts for c.

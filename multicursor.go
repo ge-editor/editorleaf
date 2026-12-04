@@ -61,6 +61,8 @@ func (e *Editorleaf) BeginMultiCursor() {
 		return
 	}
 	e.multi = multiCursor{active: true}
+	// The cursors move over every row: nothing is folded in the mode.
+	e.FoldShowAll()
 	e.applyMultiCursor()
 	// The keys are shown by the mode as its usage (ge/multicursor_mode.go).
 }

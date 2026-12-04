@@ -51,6 +51,8 @@ type paneState struct {
 	screenPos  screen.Cursor
 	highlights uint64
 	outline    uint64
+	foldGen    uint64 // the folds of the view, and the ranges they hide
+	foldRanges uint64
 
 	// The mode line
 	workspace string
@@ -60,6 +62,7 @@ type paneState struct {
 	langName  string
 	readonly  bool
 	dirty     bool
+	deleted   bool
 }
 
 // paneState returns the state of the pane now, with gen the redraw generation
@@ -67,6 +70,7 @@ type paneState struct {
 func (e *Editorleaf) paneState(gen uint64) paneState {
 	eb := e.editBuffer
 	_, outlineVer := syntax.OutlineOf(eb)
+	foldGen, foldRanges := e.foldState()
 	return paneState{
 		gen: gen,
 
@@ -86,6 +90,8 @@ func (e *Editorleaf) paneState(gen uint64) paneState {
 		screenPos:  e.meta.ScreenPos,
 		highlights: e.meta.HighlightLayer.Version(),
 		outline:    outlineVer,
+		foldGen:    foldGen,
+		foldRanges: foldRanges,
 
 		workspace: e.modelineWorkspaceName(),
 		dispPath:  eb.GetDispPath(),
@@ -94,6 +100,7 @@ func (e *Editorleaf) paneState(gen uint64) paneState {
 		langName:  (*eb.GetLangMode()).Name(),
 		readonly:  eb.IsReadonly(),
 		dirty:     eb.IsDirtyFlag(),
+		deleted:   eb.DeletedOnDisk(),
 	}
 }
 

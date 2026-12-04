@@ -11,6 +11,9 @@ import (
 // CursorRowIndex is the row the cursor is on (the first row is 0).
 func (e *Editorleaf) CursorRowIndex() int { return e.meta.RowsPos.RowIndex }
 
+// GetRowsPos is the position of the cursor (the row and the byte column).
+func (e *Editorleaf) GetRowsPos() editbuffer.RowsPos { return e.meta.RowsPos }
+
 // EditBuffer is the buffer this editor shows.
 func (e *Editorleaf) EditBuffer() *editbuffer.EditBuffer { return e.editBuffer }
 

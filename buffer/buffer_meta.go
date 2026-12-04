@@ -80,6 +80,28 @@ type Meta struct {
 
 	Search         *search.SearchResults
 	HighlightLayer *highlight.HighlightsLayer
+
+	// Folds are the folded ranges of this view (see editorleaf/fold.go),
+	// each by its header row and kind. They follow the edits while the view
+	// is shown; FoldsVersion is the version of the buffer they are right
+	// for, so that a view that was put aside while the buffer changed drops
+	// them.
+	Folds        []FoldMark
+	FoldsVersion uint64
+	FoldsStarted bool // the language's startup folds were applied (see syntax.StartupFolder)
+
+	// RestoredFolds are the folds saved for the file (view_state.go), put
+	// in the first view of a buffer that is opened; the view applies them
+	// when it first shows the buffer (startupFolds), unless the text asks
+	// for its own startup state (Org's #+STARTUP).
+	RestoredFolds []FoldMark
+}
+
+// FoldMark is a folded range of a view: the header row of the range and its
+// kind (syntax.Fold.Kind).
+type FoldMark struct {
+	Row  int
+	Kind string
 }
 
 func (m *Meta) DeepCopy() *Meta {
@@ -88,6 +110,8 @@ func (m *Meta) DeepCopy() *Meta {
 	}
 
 	nm := *m // 構造体の値コピー（ここが重要）
+	nm.Folds = append([]FoldMark(nil), m.Folds...)
+	nm.RestoredFolds = append([]FoldMark(nil), m.RestoredFolds...)
 
 	// --- ポインタフィールドだけ個別処理 ---
 	/* if m.Mark != nil {

@@ -1,6 +1,8 @@
 package editbuffer
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"time"
 
@@ -26,6 +28,13 @@ type diskState struct {
 	ignored        bool
 	ignoredModTime time.Time
 	ignoredSize    int64
+
+	// The file (known) is not on disk any more (RefreshDeleted): missing
+	// is when that was first seen, deleted is set once it has been missing
+	// for settleTime, deletedTold once the user was told.
+	missing     time.Time
+	deleted     bool
+	deletedTold bool
 }
 
 func statRegular(path string) (modTime time.Time, size int64, ok bool) {
@@ -122,3 +131,54 @@ func (eb *EditBuffer) DiskDiffers() bool {
 	}
 	return !mt.Equal(eb.disk.modTime) || size != eb.disk.size
 }
+
+// RefreshDeleted looks whether the file the buffer was read from or written
+// to is still on disk, and reports whether DeletedOnDisk changed. The file is
+// taken as deleted once it has been missing for settleTime: a program that
+// replaces a file by removing it and writing it again is not reported. A
+// file that cannot be looked at for another reason (permissions, a directory
+// that cannot be read) is not taken as deleted. It only reads the state of
+// the file; it is cheap enough to call every few seconds.
+func (eb *EditBuffer) RefreshDeleted() bool {
+	return eb.refreshDeleted(time.Now())
+}
+
+func (eb *EditBuffer) refreshDeleted(now time.Time) bool {
+	gone := false
+	if eb.disk.known && eb.path != "" {
+		_, err := os.Stat(eb.path)
+		gone = errors.Is(err, fs.ErrNotExist)
+	}
+	if !gone {
+		eb.disk.missing = time.Time{}
+		if !eb.disk.deleted {
+			return false
+		}
+		eb.disk.deleted, eb.disk.deletedTold = false, false
+		return true
+	}
+	if eb.disk.deleted {
+		return false
+	}
+	if eb.disk.missing.IsZero() {
+		eb.disk.missing = now
+	}
+	if now.Sub(eb.disk.missing) < settleTime {
+		return false
+	}
+	eb.disk.deleted = true
+	return true
+}
+
+// DeletedOnDisk reports whether the file the buffer was read from or written
+// to was deleted (as RefreshDeleted last saw it). Saving the buffer or
+// reloading it writes or reads the file anew and ends it.
+func (eb *EditBuffer) DeletedOnDisk() bool { return eb.disk.deleted }
+
+// DeletionUntold reports whether the file was deleted and the user was not
+// told yet (MarkDeletionTold). A file that comes back and is deleted again is
+// told again.
+func (eb *EditBuffer) DeletionUntold() bool { return eb.disk.deleted && !eb.disk.deletedTold }
+
+// MarkDeletionTold records that the user was told about the deletion.
+func (eb *EditBuffer) MarkDeletionTold() { eb.disk.deletedTold = true }

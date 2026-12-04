@@ -392,6 +392,17 @@ func (m *MinibufferManagerStruct) UniversalCancel() {
 	m.Close()
 }
 
+// TextChanged tells the session that the text of its field was changed by
+// something other than a key dispatched to it (a mode over the minibuffer,
+// such as the case select of F4): the session reacts as after a key (the
+// search form searches again). It does nothing when the minibuffer is not
+// active.
+func (m *MinibufferManagerStruct) TextChanged() {
+	if m.active && m.onComplete != nil {
+		m.onComplete(keychord.DispatchExecuted)
+	}
+}
+
 func (m *MinibufferManagerStruct) Dispatch(ev tcell.EventKey) keychord.KeyDispatchTransition {
 	if !m.active {
 		return keychord.DispatchNotFound

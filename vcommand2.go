@@ -426,12 +426,13 @@ func (e *Editorleaf) MoveCursorNextLine() {
 	indexOfLogicalRow := 0
 
 	if e.bsArray.OnEndOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex) { // last logical line
-		if e.editBuffer.Rows().IsRowIndexLastRow(e.meta.RowsPos.RowIndex) {
+		next := e.nextVisibleRow(e.meta.RowsPos.RowIndex) // over folded rows
+		if next < 0 {
 			gecore.Echo.AddText("End of buffer")
 			return
 		}
 		// move to next line
-		e.meta.RowsPos.RowIndex++
+		e.meta.RowsPos.RowIndex = next
 	} else {
 		// What index number in logic line?
 		// and move to next logical line
@@ -455,12 +456,13 @@ func (e *Editorleaf) MoveCursorPrevLine() {
 	indexOfLogicalRow := e.bsArray.GetIndexOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex)
 
 	if indexOfLogicalRow == 0 { // first logical row
-		if e.meta.RowsPos.RowIndex == 0 {
+		prev := e.prevVisibleRow(e.meta.RowsPos.RowIndex) // over folded rows
+		if prev < 0 {
 			gecore.Echo.AddText("Beginning of buffer")
 			return
 		}
 		// move to prev row
-		e.meta.RowsPos.RowIndex--
+		e.meta.RowsPos.RowIndex = prev
 		// last logical row
 		indexOfLogicalRow = e.bsArray.GetIndexOfLastLogicalRow(e.meta.RowsPos.RowIndex)
 	} else {
@@ -678,10 +680,11 @@ func (e *Editorleaf) MoveViewHalfForward() {
 		// Move to the next physical row.
 		n -= remaining + 1
 
-		if rowIndex == e.editBuffer.Rows().Length()-1 {
+		// The rows hidden by folds are gone over.
+		if next := e.nextVisibleRow(rowIndex); next < 0 {
 			logicalRowIndex = rowLength - 1
 		} else {
-			rowIndex++
+			rowIndex = next
 
 			for {
 				rowLength = e.bsArray.BoundariesLen(rowIndex)
@@ -693,12 +696,13 @@ func (e *Editorleaf) MoveViewHalfForward() {
 
 				n -= rowLength
 
-				if rowIndex == e.editBuffer.Rows().Length()-1 {
+				next := e.nextVisibleRow(rowIndex)
+				if next < 0 {
 					logicalRowIndex = rowLength - 1
 					break
 				}
 
-				rowIndex++
+				rowIndex = next
 			}
 		}
 	}
@@ -732,10 +736,11 @@ func (e *Editorleaf) MoveViewHalfBackward() {
 		// Move to the previous physical row.
 		n -= logicalRowIndex + 1
 
-		if rowIndex == 0 {
+		// The rows hidden by folds are gone over.
+		if prev := e.prevVisibleRow(rowIndex); prev < 0 {
 			logicalRowIndex = 0
 		} else {
-			rowIndex--
+			rowIndex = prev
 
 			for {
 				rowLength := e.bsArray.BoundariesLen(rowIndex)
@@ -747,12 +752,13 @@ func (e *Editorleaf) MoveViewHalfBackward() {
 
 				n -= rowLength
 
-				if rowIndex == 0 {
+				prev := e.prevVisibleRow(rowIndex)
+				if prev < 0 {
 					logicalRowIndex = 0
 					break
 				}
 
-				rowIndex--
+				rowIndex = prev
 			}
 		}
 	}

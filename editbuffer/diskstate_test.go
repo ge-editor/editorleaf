@@ -106,3 +106,77 @@ func TestDiskDiffersHasNoSettleTimeAndSetPathResets(t *testing.T) {
 		t.Fatal("the new path was compared with the state of the old one")
 	}
 }
+
+func TestRefreshDeleted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.txt")
+	base := time.Now().Add(-time.Hour)
+	writeAt(t, path, "one\n", base)
+
+	eb := NewEditBuffer(nil)
+	eb.UndoAction = NewUndoStack()
+	eb.SetPath(path)
+	if err := eb.Load(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if eb.refreshDeleted(now) || eb.DeletedOnDisk() {
+		t.Fatal("a file that is there is not deleted")
+	}
+
+	os.Remove(path)
+	// Missing for less than settleTime: it may be written again.
+	if eb.refreshDeleted(now) || eb.DeletedOnDisk() {
+		t.Fatal("deleted at once")
+	}
+	if !eb.refreshDeleted(now.Add(settleTime)) || !eb.DeletedOnDisk() || !eb.DeletionUntold() {
+		t.Fatal("the deletion was not noticed")
+	}
+	if eb.ChangedOnDisk() || eb.DiskDiffers() {
+		t.Fatal("a deleted file is not a changed one")
+	}
+	if eb.refreshDeleted(now.Add(2 * settleTime)) {
+		t.Fatal("reported twice")
+	}
+	eb.MarkDeletionTold()
+	if eb.DeletionUntold() {
+		t.Fatal("told")
+	}
+
+	// Back (git checkout ...): the mark goes, a changed file is asked about.
+	writeAt(t, path, "two\n", base.Add(time.Minute))
+	if !eb.refreshDeleted(now.Add(3*settleTime)) || eb.DeletedOnDisk() {
+		t.Fatal("the file came back")
+	}
+	if !eb.ChangedOnDisk() {
+		t.Fatal("the file that came back differs")
+	}
+
+	// Deleted again: told again.
+	os.Remove(path)
+	eb.refreshDeleted(now.Add(4 * settleTime))
+	eb.refreshDeleted(now.Add(5 * settleTime))
+	if !eb.DeletionUntold() {
+		t.Fatal("a second deletion is not told")
+	}
+
+	// Saving writes the file anew (Save ends with recordDisk; the test
+	// buffer has no language mode for Save itself).
+	writeAt(t, path, "three\n", base.Add(2*time.Minute))
+	eb.recordDisk()
+	if eb.DeletedOnDisk() {
+		t.Fatal("saved, but still deleted")
+	}
+	if eb.refreshDeleted(now.Add(6 * settleTime)) {
+		t.Fatal("a saved file is there")
+	}
+}
+
+func TestRefreshDeletedWithoutFile(t *testing.T) {
+	eb := NewEditBuffer(nil)
+	eb.UndoAction = NewUndoStack()
+	eb.SetPath(filepath.Join(t.TempDir(), "new.txt")) // never written
+	eb.refreshDeleted(time.Now())
+	if eb.refreshDeleted(time.Now().Add(settleTime)) || eb.DeletedOnDisk() {
+		t.Fatal("a file that never existed is not deleted")
+	}
+}

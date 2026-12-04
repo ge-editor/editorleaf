@@ -17,21 +17,24 @@ import (
 )
 
 // modeCommands returns the ESC x commands that the mode of the buffer offers
-// (lang.TerminalCommandProvider). They exist only while the buffer has that
-// mode.
+// (RegisterModeCommands, lang.TerminalCommandProvider). They exist only
+// while the buffer has that mode.
 func (e *Editorleaf) modeCommands() []excommand.ExCommand {
 	if e.editBuffer == nil {
 		return nil
 	}
+	var cmds []excommand.ExCommand
+	for _, c := range e.registeredModeCommands() { // RegisterModeCommands
+		cmds = append(cmds, c)
+	}
 	pm := e.editBuffer.GetLangMode()
 	if pm == nil || *pm == nil {
-		return nil
+		return cmds
 	}
 	provider, ok := (*pm).(lang.TerminalCommandProvider)
 	if !ok {
-		return nil
+		return cmds
 	}
-	var cmds []excommand.ExCommand
 	for _, tc := range provider.TerminalCommands() {
 		tc := tc
 		cmds = append(cmds, &Command{
@@ -71,9 +74,9 @@ func runTerminalCommand(ctx context.Context, tc lang.TerminalCommand) error {
 	defer signal.Stop(sigc)
 
 	term := screen.Get()
-	// Call tcell's screen suspension directly: the wrapper's Suspend sends
-	// SIGSTOP to ge, which is for Ctrl+Z job control.
-	term.Screen.Suspend()
+	// Give the terminal away (not Suspend: it sends SIGSTOP to ge, which is
+	// for Ctrl+Z job control).
+	term.SuspendTerminal()
 
 	out := os.Stdout
 	fmt.Fprintf(out, "\n== %s ==\n", tc.Description)

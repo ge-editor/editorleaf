@@ -70,9 +70,9 @@ func (e *Editorleaf) shellInContentDirCommand() *Command {
 			defer cleanup()
 
 			term := screen.Get()
-			// Call tcell's screen suspension directly. The wrapper's Suspend
-			// sends SIGSTOP to ge, which is intended for Ctrl+Z job control.
-			term.Screen.Suspend()
+			// Give the terminal away (not Suspend: it sends SIGSTOP to ge,
+			// which is intended for Ctrl+Z job control).
+			term.SuspendTerminal()
 			cmd.Dir = absDir
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 			if cmd.Env == nil {
