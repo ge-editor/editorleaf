@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gdamore/tcell/v3"
+	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore/tree"
 	"github.com/ge-editor/gecore/workspace"
 	"github.com/ge-editor/theme"
@@ -70,21 +71,10 @@ func (e *Editorleaf) drawModeline() {
 	// Read-only / Modified / File path
 	// The file was deleted on disk (editbuffer.RefreshDeleted).
 	draw(" ", style)
-	if e.editBuffer.DeletedOnDisk() {
-		draw("DD", style.Foreground(theme.ColorModeLineDeleted))
+	if mark := e.editBuffer.StateMark(); mark == editbuffer.StateMarkDeleted {
+		draw(mark, style.Foreground(theme.ColorModeLineDeleted))
 	} else {
-		readonlyModified := "--"
-		if e.editBuffer.IsReadonly() && e.editBuffer.IsDirtyFlag() {
-			readonlyModified = "%*"
-		} else {
-			if e.editBuffer.IsReadonly() {
-				readonlyModified = "%%"
-			}
-			if e.editBuffer.IsDirtyFlag() {
-				readonlyModified = "**"
-			}
-		}
-		draw(readonlyModified, style)
+		draw(mark, style)
 	}
 
 	s := fmt.Sprintf(" %s", e.editBuffer.GetDispPath())

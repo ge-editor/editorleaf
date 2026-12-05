@@ -26,9 +26,11 @@ import (
 // From paths (command line argument)
 // create editorleaf.Editor.Buffers
 // Create one bufferSet, even if there is none.
+/*
 func NewBufferSets(paths []string) (bss *BufferSets, errs error) {
 	return NewBufferSetsFromStdin(paths, "", nil)
 }
+*/
 
 // NewBufferSetsFromStdin is NewBufferSets with one more buffer, named
 // stdinName and holding stdin, placed first (so it is the one shown at start

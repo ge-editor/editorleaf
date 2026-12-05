@@ -51,14 +51,34 @@ func (e *Editorleaf) EditAtMultiCursors(edit func()) {
 	e.multi.trackReal = true
 
 	undo := e.editBuffer.UndoAction
-	first := undo.Index()
-	undo.Seal() // do not merge into what the user did before
+	// Nothing changed the history since the last edit at the cursors, and
+	// the cursors did not move: this edit may continue its undo step.
+	last := e.multi.lastUndo
+	continues := last.valid && undo.Gen() == last.gen && undo.Index() == last.index &&
+		last.cursors == len(cursors) && !undo.AtSavePoint()
+
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 
 	for i := len(cursors) - 1; i >= 0; i-- {
 		e.meta.RowsPos = cursors[i]
 		edit()
 	}
-	undo.MergeSince(first) // one undo step for all the cursors
+	undo.EndGroup() // one undo step for all the cursors
+
+	// Typing (or Backspace, Delete) at every cursor after the same at
+	// every cursor is one undo step with it, as it is with one cursor.
+	kind := undo.LastStepKind()
+	if continues && kind.Joinable() && kind == last.kind && undo.Index() == last.index+1 {
+		undo.MergeSince(last.index - 1)
+		undo.Seal()
+	}
+	e.multi.lastUndo = multiCursorUndo{
+		valid:   true,
+		gen:     undo.Gen(),
+		index:   undo.Index(),
+		kind:    kind,
+		cursors: len(cursors),
+	}
 
 	e.multi.trackReal = false
 	e.meta.RowsPos = e.multi.realPos
@@ -99,7 +119,7 @@ func (e *Editorleaf) followMultiCursor(target editbuffer.RowsPos) {
 // from the screen column, which a cursor out of the view does not have.)
 func (e *Editorleaf) MultiCursorInsertTab() {
 	unit := e.indentUnit()
-	e.EditAtMultiCursors(func() { e.InsertString(unit) })
+	e.EditAtMultiCursors(func() { e.TypeString(unit) }) // typed, as Tab is
 }
 
 // MultiCursorMove moves every cursor. Cursors that meet are merged.
@@ -107,6 +127,8 @@ func (e *Editorleaf) MultiCursorMove(dir MultiCursorDirection) {
 	if !e.IsMultiCursorFinished() {
 		return
 	}
+	// What is typed after a movement is a new undo step.
+	e.multi.lastUndo = multiCursorUndo{}
 
 	moved := make([]editbuffer.RowsPos, 0, len(e.multi.positions))
 	for _, p := range e.multi.positions {

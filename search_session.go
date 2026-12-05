@@ -381,14 +381,13 @@ func (e *Editorleaf) ReplaceCurrent(template string, regex bool) bool {
 	}
 
 	undo := e.editBuffer.UndoAction
-	first := undo.Index()
-	undo.Seal() // do not merge into what the user typed before
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 
 	sr.InReplace = true
 	e.replaceRange(toRowsPos(span.Start), toRowsPos(span.End), text)
 	sr.InReplace = false
 
-	undo.MergeSince(first) // delete + insert is one undo step
+	undo.EndGroup() // delete + insert is one undo step
 
 	// The replaced result is gone, so index i is the next result now.
 	spans := e.currentSpans()
@@ -435,8 +434,7 @@ func (e *Editorleaf) ReplaceAll(template string, regex bool) int {
 
 	undo := e.editBuffer.UndoAction
 	func() {
-		first := undo.Index()
-		undo.Seal() // do not merge into what the user typed before
+		undo.BeginGroup() // one undo step, not joined with what was typed before
 
 		sr.Batch = true
 		defer func() { sr.Batch = false }()
@@ -444,7 +442,7 @@ func (e *Editorleaf) ReplaceAll(template string, regex bool) int {
 			e.replaceRange(toRowsPos(ms[j].Start), toRowsPos(ms[j].End), texts[j])
 		}
 
-		undo.MergeSince(first) // one undo step for all
+		undo.EndGroup() // one undo step for all
 	}()
 
 	sr.Gens.Drop(g.ID)

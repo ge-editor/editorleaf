@@ -791,12 +791,12 @@ func (e *Editorleaf) InsertTab() {
 	before := e.bsArray.GetIndexOfLastLogicalRow(e.meta.RowsPos.RowIndex)
 
 	w := utils.TabWidth(e.meta.ScreenPos.Col, e.editBuffer.GetTabWidth())
+	// A tab is typed like a character: it is in the undo step of the
+	// text typed around it.
 	if (*e.editBuffer.GetLangMode()).GetSoftTab() {
-		for range w {
-			e.insertBytes([]byte{' '}, true)
-		}
+		e.insertBytes(bytes.Repeat([]byte{' '}, w), editbuffer.KindTypeChar)
 	} else {
-		e.insertBytes([]byte{'\t'}, true)
+		e.insertBytes([]byte{'\t'}, editbuffer.KindTypeChar)
 	}
 
 	after := e.bsArray.GetIndexOfLastLogicalRow(e.meta.RowsPos.RowIndex)
@@ -834,6 +834,7 @@ func (e *Editorleaf) DeleteRuneBackward() {
 
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
 		Class:  editbuffer.DELETE_BACKWARD,
+		Kind:   editbuffer.KindBackspace, // consecutive ones are one undo step
 		Before: stop,
 		After:  start,
 		Data:   removed,
@@ -845,7 +846,15 @@ func (e *Editorleaf) DeleteRuneBackward() {
 // If at the EOL, move contents of the next line to the end of the current line,
 // erasing the next line after that. Otherwise, delete one character under the
 // cursor.
+//
+// Consecutive ones are one undo step.
 func (e *Editorleaf) DeleteRune() {
+	e.deleteRune(editbuffer.KindDeleteChar)
+}
+
+// deleteRune is DeleteRune; kind is the kind of the edit for undo (C-k at the
+// end of a line deletes the line end as a command of its own).
+func (e *Editorleaf) deleteRune(kind editbuffer.EditKind) {
 	start := e.meta.RowsPos
 	stop := e.meta.RowsPos
 
@@ -862,7 +871,7 @@ func (e *Editorleaf) DeleteRune() {
 		return
 	}
 
-	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{Class: editbuffer.DELETE, Before: start, After: start, Data: removed}, true)
+	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{Class: editbuffer.DELETE, Kind: kind, Before: start, After: start, Data: removed}, true)
 	e.syncCursorAndBufferForEdit(DELETE, stop, start)
 	e.rememberColumn() // (it was the byte index)
 }
@@ -885,7 +894,9 @@ func (e *Editorleaf) Autoindent() {
 	}
 	e.meta.ScreenPos.Row++
 
-	e.insertBytes(indent, true)
+	// A line break is an undo step of its own (KindCommand): it is not
+	// joined with the text typed before or after it.
+	e.insertBytes(indent, editbuffer.KindCommand)
 }
 
 // unix-line-discard
@@ -935,8 +946,8 @@ func (e *Editorleaf) KillLine() {
 			gecore.Echo.AddText("End of buffer")
 			return
 		}
-		// delete newline
-		e.DeleteRune()
+		// delete newline; a step of its own, as every C-k (as Emacs)
+		e.deleteRune(editbuffer.KindCommand)
 		return
 	}
 
@@ -967,7 +978,7 @@ func (e *Editorleaf) YankFromClipboard() {
 		gecore.Echo.AddText(err.Error())
 		return
 	}
-	e.insertBytes([]byte(s), true)
+	e.insertBytes([]byte(s), editbuffer.KindCommand)
 }
 
 func (e *Editorleaf) Yank() {
@@ -975,7 +986,7 @@ func (e *Editorleaf) Yank() {
 	if b == nil {
 		return
 	}
-	e.insertBytesArray(b, true)
+	e.insertBytesArray(b, editbuffer.KindCommand)
 }
 
 // --------------------
@@ -1098,7 +1109,22 @@ func (e *Editorleaf) IsRedoEmpty() bool {
 	return e.editBuffer.UndoAction.IsRedoEmpty()
 }
 
+// Undo takes the last undo step back (C-/). The step of an edit of several
+// files (a rename, a code action) is taken back in all of them
+// (undoWorkspaceEdit).
 func (e *Editorleaf) Undo() {
+	if e.undoWorkspaceEdit() {
+		return
+	}
+	warn := e.workspaceEditPartWarning(lastRename)
+	e.undoStep()
+	if warn != "" {
+		gecore.Echo.AddText(warn).WithStyle(theme.ColorEchoRed)
+	}
+}
+
+// undoStep takes the last undo step of this buffer back.
+func (e *Editorleaf) undoStep() {
 	if e.editBuffer.UndoAction.IsUndoEmpty() {
 		gecore.Echo.AddText("No further undo information")
 		return
@@ -1174,7 +1200,17 @@ func (e *Editorleaf) Undo() {
 	gecore.Echo.AddText("Undo!")
 }
 
+// Redo does again the step Undo took back. An edit of several files that
+// Undo took back in all of them is done again in all of them.
 func (e *Editorleaf) Redo() {
+	if e.redoWorkspaceEdit() {
+		return
+	}
+	e.redoStep()
+}
+
+// redoStep does again the step of this buffer that Undo took back.
+func (e *Editorleaf) redoStep() {
 	if e.editBuffer.UndoAction.IsRedoEmpty() {
 		gecore.Echo.AddText("No further redo information")
 		return
@@ -1197,7 +1233,7 @@ func (e *Editorleaf) Redo() {
 			// insertRows does all of it: the text and
 			// syncCursorAndBufferForEdit (the layouts follow the change
 			// listener, layout_change.go).
-			e.insertRows(a.Data, false)
+			e.insertRows(a.Data, noUndo)
 
 			e.meta.RowsPos = a.After
 
@@ -1339,7 +1375,13 @@ func SplitRows(data []byte) (editbuffer.Rows_, error) {
 	return rows, nil
 }
 
-func (e *Editorleaf) insertRows(data editbuffer.Rows_, enableUndo bool) {
+// noUndo, as the kind of an insertion, records nothing in the undo history
+// (Redo, which is replaying it).
+const noUndo editbuffer.EditKind = -1
+
+// insertRows inserts data at the cursor and moves the cursor after it. kind
+// is the kind of the edit for undo (editbuffer.EditKind), or noUndo.
+func (e *Editorleaf) insertRows(data editbuffer.Rows_, kind editbuffer.EditKind) {
 	// Nothing to insert (an empty string): the buffer, the cursor, the marks
 	// and the undo history stay as they are. An empty INSERT in the history
 	// made the buffer "modified" although nothing changed.
@@ -1363,9 +1405,10 @@ func (e *Editorleaf) insertRows(data editbuffer.Rows_, enableUndo bool) {
 	// 正確に更新するには論理行の計算が必要
 	// e.meta.Cy += data.Length() - 1
 
-	if enableUndo {
+	if kind != noUndo {
 		e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
 			Class:  editbuffer.INSERT,
+			Kind:   kind,
 			Before: beforeCursor,
 			After:  e.meta.RowsPos,
 			Data:   data,
@@ -1381,16 +1424,16 @@ func (e *Editorleaf) insertRows(data editbuffer.Rows_, enableUndo bool) {
 	// e.dirtyFlag = true
 }
 
-func (e *Editorleaf) insertBytesArray(data [][]byte, enableUndo bool) {
+func (e *Editorleaf) insertBytesArray(data [][]byte, kind editbuffer.EditKind) {
 	r := make(editbuffer.Rows_, len(data))
 	for i := 0; i < len(data); i++ {
 		r[i] = data[i]
 	}
-	e.insertRows(r, enableUndo)
+	e.insertRows(r, kind)
 }
 
 // insertBytes は、バイトスライスを現在のカーソル位置に挿入し、カーソルを前進させます。
-func (e *Editorleaf) insertBytes(data []byte, enableUndo bool) {
+func (e *Editorleaf) insertBytes(data []byte, kind editbuffer.EditKind) {
 	rs, err := SplitRows(data)
 	if err != nil {
 		gelog.Error(err.Error())
@@ -1398,17 +1441,25 @@ func (e *Editorleaf) insertBytes(data []byte, enableUndo bool) {
 		return
 	}
 
-	e.insertRows(rs, enableUndo)
+	e.insertRows(rs, kind)
 }
 
+// InsertString inserts s as an edit of a command: an undo step of its own.
 // Wrapper is insertBytes
 func (e *Editorleaf) InsertString(s string) {
-	e.insertBytes([]byte(s), true)
+	e.insertBytes([]byte(s), editbuffer.KindCommand)
 }
 
+// InsertRune inserts ch as an edit of a command: an undo step of its own.
 // Wrapper is insertBytes
 func (e *Editorleaf) InsertRune(ch rune) {
-	e.insertBytes(utils.RuneToBytes(ch), true)
+	e.insertBytes(utils.RuneToBytes(ch), editbuffer.KindCommand)
+}
+
+// TypeString inserts s as typed text: consecutive typing is one undo step.
+// It is what a key that is not bound to a command types.
+func (e *Editorleaf) TypeString(s string) {
+	e.insertBytes([]byte(s), editbuffer.KindTypeChar)
 }
 
 func (e *Editorleaf) CharInfoOnCursor() (rune, string) {

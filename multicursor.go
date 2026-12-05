@@ -41,6 +41,21 @@ type multiCursor struct {
 	// return to, and is adjusted by every edit like the cursors are.
 	trackReal bool
 	realPos   editbuffer.RowsPos
+
+	// The last edit at the cursors, for joining the next one with it
+	// (typing at every cursor is one undo step, as typing is): the undo
+	// history right after it, its kind and the number of cursors. A
+	// movement of the cursors forgets it (lastUndo.valid).
+	lastUndo multiCursorUndo
+}
+
+// multiCursorUndo is the last edit at the cursors (multiCursor.lastUndo).
+type multiCursorUndo struct {
+	valid   bool
+	gen     uint64
+	index   int
+	kind    editbuffer.EditKind
+	cursors int
 }
 
 // IsMultiCursor reports whether the multicursor mode is on in this editor.

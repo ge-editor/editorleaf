@@ -125,11 +125,10 @@ func (e *Editorleaf) ToggleCaseSelect() {
 
 	// One undo step for the change, which is a deletion and an insertion.
 	undo := e.editBuffer.UndoAction
-	first := undo.Index()
-	undo.Seal() // do not merge into what the user typed before
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 
 	e.replaceRange(s.start, s.end, out)
-	undo.MergeSince(first)
+	undo.EndGroup()
 
 	// The text has no line break, so the new end is on the same row.
 	s.end = editbuffer.RowsPos{RowIndex: s.start.RowIndex, ColIndex: s.start.ColIndex + len(out)}

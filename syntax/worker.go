@@ -131,7 +131,7 @@ func (w *Worker) onChange(c editbuffer.Change) {
 	// Cancel the parse currently in flight. Doing this while holding the
 	// same mutex used by run() to publish activeCancel closes the race
 	// between a new edit and starting a parse for an older snapshot.
-	if w.activeCancel != nil && !dbgNoCancel { // GE_TS_NOCANCEL
+	if w.activeCancel != nil {
 		w.activeCancel()
 	}
 	switch {
@@ -164,11 +164,6 @@ func (w *Worker) run() {
 		case <-w.quit:
 			return
 		case <-w.wake:
-		}
-
-		// GE_TS_DEBOUNCE_MS: let a burst of edits settle first.
-		if dbgDebounce > 0 && !w.waitQuiet() {
-			return
 		}
 
 		w.mu.Lock()

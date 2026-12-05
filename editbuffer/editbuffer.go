@@ -398,6 +398,13 @@ func (eb *EditBuffer) Backup() error {
 // Setter/Getter
 
 func (eb *EditBuffer) SetPath(path string) {
+	changed := path != eb.path
+	defer func() {
+		if changed {
+			eb.emitPath() // after the state below is up to date
+		}
+	}()
+
 	eb.path = path
 	eb.base = filepath.Base(path)
 	eb.ext = filepath.Ext(path)

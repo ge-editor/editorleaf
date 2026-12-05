@@ -10,6 +10,11 @@ func (e *Editorleaf) ReplaceAllBytes(data []byte) error {
 	if err != nil {
 		return err
 	}
+	// The delete and the insert are one undo step.
+	undo := e.editBuffer.UndoAction
+	undo.BeginGroup()
+	defer undo.EndGroup()
+
 	rows := e.editBuffer.Rows()
 	if n := rows.Length(); n > 0 {
 		last := rows.Row(n - 1)
@@ -17,7 +22,7 @@ func (e *Editorleaf) ReplaceAllBytes(data []byte) error {
 		e.deleteRegion(editbuffer.RowsPos{}, end)
 	}
 	e.meta.RowsPos = editbuffer.RowsPos{}
-	e.insertRows(rs, true)
+	e.insertRows(rs, editbuffer.KindCommand)
 	e.SetRowsPos(editbuffer.RowsPos{})
 	return nil
 }

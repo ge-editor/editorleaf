@@ -201,14 +201,13 @@ func (e *Editorleaf) format() {
 
 		pos := e.meta.RowsPos
 		undo := eb.UndoAction
-		first := undo.Index()
-		undo.Seal() // do not merge into what the user typed before
+		undo.BeginGroup() // one undo step, not joined with what was typed before
 
 		for j := len(edits) - 1; j >= 0; j-- { // bottom to top
 			ed := edits[j]
 			e.replaceRange(ed.Start, ed.End, ed.NewText)
 		}
-		undo.MergeSince(first) // one undo step for the whole formatting
+		undo.EndGroup() // one undo step for the whole formatting
 
 		e.SetRowsPos(cursorAfterFormat(pos, edits))
 		gecore.Echo.AddText(fmt.Sprintf("Formatted (%d edits)", len(edits)))

@@ -37,16 +37,121 @@ import (
 //     it is not saved, and a normal Undo works in it. The edits of one file
 //     are merged into a single undo step. workspace-edit-undo takes all files
 //     back in one command, provided none was edited since.
+//   - The whole edit is one undo step: Undo (C-/) in one of the files while
+//     its last step is the edit takes it back in all files, and Redo does it
+//     again in all files (undoWorkspaceEdit, redoWorkspaceEdit). When another
+//     file was edited or closed since, only this file is taken back, with a
+//     warning.
 
 // renamedFile is a buffer touched by the last rename.
 type renamedFile struct {
-	eb         *editbuffer.EditBuffer
-	path       string
-	indexAfter int // the buffer's undo index right after the rename
+	eb   *editbuffer.EditBuffer
+	path string
+	// genAfter is the buffer's undo generation (UndoStack.Gen) as the rename
+	// left it: right after it was made, or after it was taken back.
+	genAfter uint64
 }
 
 type renameRecord struct {
 	files []renamedFile
+	// undone tells that the rename was taken back in all files (and can be
+	// done again in all files).
+	undone bool
+}
+
+// blocker says why rec cannot be taken back (or done again) in all files:
+// a file was closed or edited since. It is "" when every file is as rec left
+// it.
+func (rec *renameRecord) blocker() string {
+	for _, f := range rec.files {
+		name := shortPath(f.path)
+		switch {
+		case !bufferIsOpen(f.eb):
+			return name + " was closed"
+		case f.eb.UndoAction.Gen() != f.genAfter:
+			return name + " was edited since"
+		}
+	}
+	return ""
+}
+
+// at reports whether eb is one of the files of rec and is as rec left it:
+// its last undo step (or, when undone, its next redo step) is the rename.
+func (rec *renameRecord) at(eb *editbuffer.EditBuffer) bool {
+	for _, f := range rec.files {
+		if f.eb == eb {
+			return eb.UndoAction.Gen() == f.genAfter
+		}
+	}
+	return false
+}
+
+// spans tells whether rec is an edit of several files: Undo and Redo treat
+// it as one step (an edit of one file is a normal step of that file).
+func (rec *renameRecord) spans() bool {
+	return rec != nil && len(rec.files) > 1
+}
+
+// updateGens takes the generations of the files as they are now.
+func (rec *renameRecord) updateGens() {
+	for i := range rec.files {
+		rec.files[i].genAfter = rec.files[i].eb.UndoAction.Gen()
+	}
+}
+
+// undoWorkspaceEdit is Undo for the last step of the buffer when it is the
+// last rename (or code action) of several files: it is taken back in all of
+// them. It reports whether it did; it does not when another file was edited
+// or closed since (then Undo takes back this file only, see
+// workspaceEditPartWarning).
+func (e *Editorleaf) undoWorkspaceEdit() bool {
+	rec := lastRename
+	if !rec.spans() || rec.undone || !rec.at(e.editBuffer) || rec.blocker() != "" {
+		return false
+	}
+	if err := e.renameUndo(); err != nil {
+		echoError(err)
+	}
+	return true
+}
+
+// workspaceEditPartWarning is the warning for an Undo that takes back only
+// this file of an edit of several files, or "".
+func (e *Editorleaf) workspaceEditPartWarning(rec *renameRecord) string {
+	if !rec.spans() || rec.undone || !rec.at(e.editBuffer) {
+		return ""
+	}
+	why := rec.blocker()
+	if why == "" {
+		return ""
+	}
+	return fmt.Sprintf("Undone in this file only: %s (the edit was in %d files)", why, len(rec.files))
+}
+
+// redoWorkspaceEdit is Redo for the next step of the buffer when it is a
+// rename (or code action) of several files that Undo took back in all of
+// them: it is done again in all of them. It reports whether it did.
+func (e *Editorleaf) redoWorkspaceEdit() bool {
+	rec := lastRename
+	if !rec.spans() || !rec.undone || !rec.at(e.editBuffer) || rec.blocker() != "" {
+		return false
+	}
+
+	origPath := e.GetPath()
+	for _, f := range rec.files { // in the order they were made
+		if _, err := e.OpenFile(f.path); err != nil || e.editBuffer != f.eb {
+			_, _ = e.OpenFile(origPath)
+			echoError(fmt.Errorf("cannot switch to %s", shortPath(f.path)))
+			return true
+		}
+		e.redoStep()
+	}
+	_, _ = e.OpenFile(origPath)
+
+	rec.updateGens()
+	rec.undone = false
+	gecore.Echo.AddText(fmt.Sprintf("Redone in %d files", len(rec.files)))
+	return true
 }
 
 // lastRename is the rename that workspace-edit-undo would take back (UI goroutine only).
@@ -116,7 +221,7 @@ func (e *Editorleaf) rename(args []string) {
 	}
 
 	if reason := e.RenameUnavailableReason(); reason != "" {
-		gecore.Echo.AddText(reason)
+		gecore.Echo.AddText(reason).WithStyle(theme.ColorEchoRed)
 		return
 	}
 
@@ -355,16 +460,15 @@ func (e *Editorleaf) applyRename(we *WorkspaceEdit) error {
 		}
 
 		undo := f.eb.UndoAction
-		first := undo.Index()
-		undo.Seal() // do not merge into what the user typed before
+		undo.BeginGroup() // one undo step, not joined with what was typed before
 
 		for j := len(f.edits) - 1; j >= 0; j-- { // bottom to top
 			ed := f.edits[j]
 			e.replaceRange(ed.Start, ed.End, ed.NewText)
 		}
-		undo.MergeSince(first) // one undo step for the file
+		undo.EndGroup() // one undo step for the file
 
-		rec.files = append(rec.files, renamedFile{eb: f.eb, path: f.path, indexAfter: undo.Index()})
+		rec.files = append(rec.files, renamedFile{eb: f.eb, path: f.path, genAfter: undo.Gen()})
 		if f.eb == origEB {
 			originEdits = f.edits
 		}
@@ -382,7 +486,7 @@ func (e *Editorleaf) applyRename(we *WorkspaceEdit) error {
 func (e *Editorleaf) rollbackRename(rec *renameRecord, origPath string) {
 	for i := len(rec.files) - 1; i >= 0; i-- {
 		if _, err := e.OpenFile(rec.files[i].path); err == nil {
-			e.Undo()
+			e.undoStep()
 		}
 	}
 	_, _ = e.OpenFile(origPath)
@@ -404,18 +508,11 @@ func bufferIsOpen(eb *editbuffer.EditBuffer) bool {
 // the rename left it, nothing is undone.
 func (e *Editorleaf) renameUndo() error {
 	rec := lastRename
-	if rec == nil {
+	if rec == nil || rec.undone {
 		return errors.New("No rename to undo")
 	}
-
-	for _, f := range rec.files {
-		name := shortPath(f.path)
-		switch {
-		case !bufferIsOpen(f.eb):
-			return fmt.Errorf("Cannot undo the rename: %s was closed", name)
-		case f.eb.UndoAction.Index() != f.indexAfter:
-			return fmt.Errorf("Cannot undo the rename: %s was edited since", name)
-		}
+	if why := rec.blocker(); why != "" {
+		return fmt.Errorf("Cannot undo the rename: %s", why)
 	}
 
 	origPath := e.GetPath()
@@ -424,11 +521,13 @@ func (e *Editorleaf) renameUndo() error {
 			_, _ = e.OpenFile(origPath)
 			return fmt.Errorf("cannot switch to %s", shortPath(rec.files[i].path))
 		}
-		e.Undo()
+		e.undoStep()
 	}
 	_, _ = e.OpenFile(origPath)
 
-	lastRename = nil
+	// Kept, so that Redo can do it again in all files.
+	rec.updateGens()
+	rec.undone = true
 	gecore.Echo.AddText(fmt.Sprintf("Rename undone in %d files (buffers loaded for it stay open)", len(rec.files)))
 	return nil
 }

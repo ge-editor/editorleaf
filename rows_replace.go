@@ -55,9 +55,8 @@ func (e *Editorleaf) ReplaceRows(start, end int, rows [][]byte) error {
 	}
 
 	undo := e.editBuffer.UndoAction
-	first := undo.Index()
-	undo.Seal() // do not merge into what the user typed before
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 	e.replaceRange(from, to, text)
-	undo.MergeSince(first) // delete + insert is one undo step
+	undo.EndGroup() // delete + insert is one undo step
 	return nil
 }

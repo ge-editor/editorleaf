@@ -55,8 +55,7 @@ func (e *Editorleaf) ToggleCommentRegion() {
 	// One undo step. The edits are in descending order, so each is made where
 	// the ones before it have not moved anything.
 	undo := e.editBuffer.UndoAction
-	firstUndo := undo.Index()
-	undo.Seal()
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 
 	for _, ed := range edits {
 		start := editbuffer.RowsPos{RowIndex: first + ed.Line, ColIndex: ed.Col}
@@ -64,7 +63,7 @@ func (e *Editorleaf) ToggleCommentRegion() {
 		e.replaceRange(start, end, ed.Ins)
 	}
 
-	undo.MergeSince(firstUndo)
+	undo.EndGroup()
 
 	e.SetRowsPos(editbuffer.RowsPos{RowIndex: cursor.RowIndex, ColIndex: max(newCol, 0)})
 

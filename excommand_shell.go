@@ -240,8 +240,12 @@ func (e *Editorleaf) shellRegionCommand() *Command {
 				gecore.Echo.AddText("Shell command output is the same as the region")
 				return true, nil
 			}
+			// The region and the output are one undo step.
+			undo := e.editBuffer.UndoAction
+			undo.BeginGroup()
 			e.killRegion(start, stop)
 			e.InsertString(out)
+			undo.EndGroup()
 			return true, nil
 		},
 	}

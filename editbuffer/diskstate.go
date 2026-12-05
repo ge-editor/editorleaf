@@ -182,3 +182,33 @@ func (eb *EditBuffer) DeletionUntold() bool { return eb.disk.deleted && !eb.disk
 
 // MarkDeletionTold records that the user was told about the deletion.
 func (eb *EditBuffer) MarkDeletionTold() { eb.disk.deletedTold = true }
+
+// StateMark is the two-character state of the buffer as the mode line shows
+// it, also used at the head of the rows of the buffer lists (C-x C-b, Alt+p):
+//
+//	DD  the file was deleted on disk (DeletedOnDisk)
+//	%*  read-only and modified
+//	%%  read-only
+//	**  modified
+//	--  none of these
+func (eb *EditBuffer) StateMark() string {
+	switch {
+	case eb.DeletedOnDisk():
+		return StateMarkDeleted
+	case eb.IsReadonly() && eb.IsDirtyFlag():
+		return "%*"
+	case eb.IsReadonly():
+		return "%%"
+	case eb.IsDirtyFlag():
+		return "**"
+	}
+	return "--"
+}
+
+// StateMarkDeleted is the StateMark of a buffer whose file was deleted on
+// disk; the mode line draws it in its own color.
+const StateMarkDeleted = "DD"
+
+// StateMarkNone is the blank of the width of a StateMark, for a row of a list
+// that is not of an open buffer.
+const StateMarkNone = "  "

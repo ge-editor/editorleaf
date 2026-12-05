@@ -19,6 +19,13 @@ type UndoStack struct {
 	stack    []*actionGroup
 	index    int
 	saveMark int
+
+	// gen changes whenever the history changes (see Gen).
+	gen uint64
+
+	// The open edit group (BeginGroup / EndGroup).
+	groupDepth int
+	groupStart int
 }
 
 // actionGroup is a group of edit actions that should be undone/redone
@@ -63,8 +70,38 @@ const (
 	DELETE_BACKWARD
 )
 
+// EditKind tells which kind of command made an edit. Consecutive edits are
+// one undo step only when they are of the same kind and that kind is one of
+// the kinds typed a character at a time (see Joinable); the edits of every
+// other kind are one undo step per command.
+type EditKind int
+
+const (
+	// KindCommand is an edit made by a command as a whole: Enter, yank,
+	// C-k, delete word, the region commands, the edits of programs ... It is
+	// never joined with the edits before or after it. It is the zero value,
+	// so an edit that does not say what it is is a step of its own.
+	KindCommand EditKind = iota
+	// KindTypeChar is a typed character (Tab too).
+	KindTypeChar
+	// KindBackspace is a character deleted backward (Backspace, C-h).
+	KindBackspace
+	// KindDeleteChar is a character deleted forward (Delete, C-d).
+	KindDeleteChar
+)
+
+// Joinable tells whether consecutive edits of the kind are one undo step.
+func (k EditKind) Joinable() bool {
+	switch k {
+	case KindTypeChar, KindBackspace, KindDeleteChar:
+		return true
+	}
+	return false
+}
+
 type EditAction struct {
 	Class  ActionClass
+	Kind   EditKind
 	Before RowsPos
 	After  RowsPos
 	Data   Rows_
@@ -117,6 +154,7 @@ func (u *UndoStack) PushActionGroup(ag *actionGroup) {
 
 	u.stack = append(u.stack, copied)
 	u.index++
+	u.gen++
 }
 
 // PushAction pushes a copy of the edit action onto the undo stack.
@@ -146,6 +184,7 @@ func (u *UndoStack) PushAction(a *EditAction, beAbleToJoin bool) {
 	// If we are not at the end of the stack, the redo history must be
 	// discarded before adding a new action.
 	u.clearRedo()
+	u.gen++
 
 	// There is no previous action to join with.
 	if !beAbleToJoin || u.index == 0 {
@@ -182,14 +221,18 @@ func (u *UndoStack) PushAction(a *EditAction, beAbleToJoin bool) {
 }
 
 // Undo returns the most recent action group and moves the current
-// position backward.
+// position backward. What is edited next is a new undo step: it is not
+// joined with the group that is now the last one.
 func (u *UndoStack) Undo() *actionGroup {
 	if u.index == 0 {
 		return nil
 	}
 
 	u.index--
-	return u.stack[u.index]
+	u.gen++
+	ag := u.stack[u.index]
+	u.Seal()
+	return ag
 }
 
 // Redo returns the next action group and moves the current position
@@ -201,6 +244,8 @@ func (u *UndoStack) Redo() *actionGroup {
 
 	ag := u.stack[u.index]
 	u.index++
+	u.gen++
+	u.Seal() // what is edited next is a new undo step
 
 	return ag
 }
@@ -226,6 +271,8 @@ func (u *UndoStack) Clear() {
 	u.stack = u.stack[:0]
 	u.index = 0
 	u.saveMark = 0
+	u.groupDepth = 0
+	u.gen++
 }
 
 // SetSavePoint marks the current position as the saved state.
@@ -286,6 +333,12 @@ func (u *UndoStack) canJoin(last, current *EditAction) bool {
 	if last.NoJoin || last.Class != current.Class {
 		return false
 	}
+	// Only the edits typed a character at a time are joined, and only
+	// with edits of the same kind: a typed text and the yank after it, or
+	// the Backspace after typing, are separate steps.
+	if last.Kind != current.Kind || !current.Kind.Joinable() {
+		return false
+	}
 
 	switch current.Class {
 	case INSERT:
@@ -297,8 +350,10 @@ func (u *UndoStack) canJoin(last, current *EditAction) bool {
 		return last.After.Equals(current.Before)
 
 	case DELETE_BACKWARD:
-		// Backward deletion moves the cursor toward the beginning.
-		return last.Before.Equals(current.After)
+		// Backward deletion moves the cursor toward the beginning: the
+		// next one starts where the last one ended. (Before is where the
+		// cursor was, After where it went.)
+		return last.After.Equals(current.Before)
 
 	default:
 		return false

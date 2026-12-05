@@ -67,8 +67,7 @@ func (e *Editorleaf) IndentRegion() {
 	cursor := e.meta.RowsPos
 
 	undo := e.editBuffer.UndoAction
-	start := undo.Index()
-	undo.Seal() // do not merge into what the user typed before
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 
 	changed := 0
 	for row := first; row <= last; row++ {
@@ -84,7 +83,7 @@ func (e *Editorleaf) IndentRegion() {
 		}
 		changed++
 	}
-	undo.MergeSince(start) // one undo step for the whole region
+	undo.EndGroup() // one undo step for the whole region
 
 	e.SetRowsPos(cursor) // (it saves the column)
 	gecore.Echo.AddText(fmt.Sprintf("Indented %d lines", changed))
@@ -121,8 +120,7 @@ func (e *Editorleaf) OutdentRegion() {
 	cursor := e.meta.RowsPos
 
 	undo := e.editBuffer.UndoAction
-	start := undo.Index()
-	undo.Seal() // do not merge into what the user typed before
+	undo.BeginGroup() // one undo step, not joined with what was typed before
 
 	changed := 0
 	for row := first; row <= last; row++ {
@@ -140,7 +138,7 @@ func (e *Editorleaf) OutdentRegion() {
 		}
 		changed++
 	}
-	undo.MergeSince(start) // one undo step for the whole region
+	undo.EndGroup() // one undo step for the whole region
 
 	e.SetRowsPos(cursor) // (it saves the column)
 	gecore.Echo.AddText(fmt.Sprintf("Outdented %d lines", changed))

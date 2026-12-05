@@ -232,6 +232,15 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 	}
 
 	before := e.meta.RowsPos
+	// The undo history of the buffer the key starts in (the command may
+	// switch to another one), and whether the command edits it.
+	var undo *editbuffer.UndoStack
+	var undoGen uint64
+	if e.editBuffer != nil && e.editBuffer.UndoAction != nil {
+		undo = e.editBuffer.UndoAction
+		undoGen = undo.Gen()
+	}
+
 	// The keys of the language mode of the buffer come first.
 	s, res := e.dispatchKeymaps(ev)
 	switch res {
@@ -240,7 +249,7 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 		// its character (Alt+Enter must not type "m"). A key that has no
 		// text (Insert, the function keys, ...) types nothing either.
 		if s := ev.Str(); s != "" && ev.Modifiers()&(tcell.ModCtrl|tcell.ModAlt|tcell.ModMeta) == 0 {
-			e.InsertString(s)
+			e.TypeString(s) // typed text: consecutive typing is one undo step
 			// A trigger character of the language server ("." ...)
 			// opens the completion list.
 			e.triggerCompletion(s)
@@ -248,6 +257,13 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 	case keychord.DispatchPrefix:
 	case keychord.DispatchExecuted:
 	case keychord.DispatchInvalidAfterPrefix:
+	}
+
+	// The end of a command that did not edit (a cursor movement, setting
+	// the mark, switching the buffer ...) ends the undo step being typed:
+	// what is typed after it is a new step, even at the same place.
+	if undo != nil && res != keychord.DispatchPrefix && undo.Gen() == undoGen {
+		undo.Seal()
 	}
 
 	// The cursor arrived somewhere: show the diagnostic that is there.
@@ -259,6 +275,11 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 }
 
 func (e *Editorleaf) DispatchMouse(ev tcell.EventMouse) /* (string, keychord.KeyDispatchTransition) */ {
+	// A click or a scroll is not typing: what is typed after it is a new
+	// undo step.
+	if e.editBuffer != nil && e.editBuffer.UndoAction != nil {
+		e.editBuffer.UndoAction.Seal()
+	}
 	// gelog.Info("e.keyDispatcher")
 
 	btn := ev.Buttons()

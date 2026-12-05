@@ -89,6 +89,7 @@ type changeNotifier struct {
 	listeners      []changeListenerEntry
 
 	langListeners []langListenerEntry // see AddLangModeListener
+	pathListeners []langListenerEntry // see AddPathListener
 }
 
 type langListenerEntry struct {
@@ -114,6 +115,31 @@ func (n *changeNotifier) AddLangModeListener(fn func()) (remove func()) {
 			}
 		}
 		n.langListeners = next
+	}
+}
+
+// AddPathListener registers fn, which is called after EditBuffer.SetPath
+// changed the path of the buffer (Save as), and returns a function that
+// removes it. UI goroutine, like AddLangModeListener.
+func (n *changeNotifier) AddPathListener(fn func()) (remove func()) {
+	n.nextListenerID++
+	id := n.nextListenerID
+	n.pathListeners = append(n.pathListeners, langListenerEntry{id: id, fn: fn})
+
+	return func() {
+		next := make([]langListenerEntry, 0, len(n.pathListeners))
+		for _, l := range n.pathListeners {
+			if l.id != id {
+				next = append(next, l)
+			}
+		}
+		n.pathListeners = next
+	}
+}
+
+func (n *changeNotifier) emitPath() {
+	for _, l := range n.pathListeners {
+		l.fn()
 	}
 }
 

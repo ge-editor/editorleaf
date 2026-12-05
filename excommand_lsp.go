@@ -319,7 +319,7 @@ func (e *Editorleaf) startCompletion(trigger string) {
 				if e.editBuffer != eb || text == "" || eb.IsReadonly() {
 					return
 				}
-				e.InsertString(text)
+				e.TypeString(text) // typed text: joined with the typing around it
 				e.triggerCompletion(text)
 			},
 		})
@@ -485,6 +485,12 @@ func (e *Editorleaf) replaceRange(start, end editbuffer.RowsPos, text string) {
 		e.rememberColumn()
 		return
 	}
+	// The delete and the insert are one undo step (inside a group of the
+	// caller, part of that one).
+	undo := e.editBuffer.UndoAction
+	undo.BeginGroup()
+	defer undo.EndGroup()
+
 	if cmpRowsPos(start, end) < 0 {
 		e.deleteRegion(start, end)
 	}
