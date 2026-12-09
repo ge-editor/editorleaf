@@ -131,6 +131,10 @@ func (qg *quitGuard) askNext() {
 	prompt := fmt.Sprintf("Save modified buffer %s? [y/n]: ", base)
 	if changedOnDisk {
 		prompt = fmt.Sprintf("Save modified buffer %s? It was changed on disk after it was read; saving overwrites it. [y/n]: ", base)
+	} else if warning := newFileNameWarning(buffSet.GetPath()); warning != "" {
+		// A new file whose name looks like a mistake (filename_check.go):
+		// the answer to this question is the confirmation.
+		prompt = fmt.Sprintf("Save modified buffer %s? It is a new file and its name %s. [y/n]: ", base, warning)
 	}
 
 	mbSession := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {

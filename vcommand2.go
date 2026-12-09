@@ -81,7 +81,44 @@ func (e *Editorleaf) SaveFile() {
 //
 // The question is asked in the minibuffer, so done runs after the answer.
 // The old file is kept by the backup that every save makes.
+//
+// A new file whose name looks like a mistake ("****", see
+// filename_check.go) is asked about first; done is not called when the
+// answer is n.
 func (e *Editorleaf) SaveFileThen(done func()) {
+	path := e.editBuffer.GetPath()
+	warning := newFileNameWarning(path)
+	if warning == "" {
+		e.saveFileCheckDisk(done)
+		return
+	}
+
+	mb := MinibufferManager()
+	if mb.IsActive() {
+		mb.Close() // the prompt of the caller (for example "Save changes?")
+	}
+	base := filepath.Base(path)
+	prompt := fmt.Sprintf("%q is a new file and its name %s. Save it? [y/n]: ", base, warning)
+	session := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
+		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
+			switch ev.Str() {
+			case "y", "Y":
+				mb.Close()
+				e.saveFileCheckDisk(done)
+			case "n", "N":
+				mb.Close()
+				gecore.Echo.AddText(fmt.Sprintf("Not saved: %q (C-x C-w saves it under another name)", base)).
+					WithStyle(theme.ColorEchoYellow)
+			}
+			return "", keychord.DispatchExecuted
+		})
+	})
+	mb.Start(session, func(result keychord.KeyDispatchTransition) {})
+}
+
+// saveFileCheckDisk is SaveFileThen after the check of the name: it asks
+// before overwriting a file that was changed on disk.
+func (e *Editorleaf) saveFileCheckDisk(done func()) {
 	eb := e.editBuffer
 	if !eb.DiskDiffers() {
 		e.saveFileNow()
@@ -185,6 +222,10 @@ func (e *Editorleaf) GetPath() string {
 
 // Move cursor one character forward.
 func (e *Editorleaf) MoveCursorForward() {
+	// On an image: scroll it to the left (embed_cursor.go).
+	if e.embedScrollHorizontal(1) {
+		return
+	}
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
 
 	lines := e.editBuffer.Rows()
@@ -223,6 +264,10 @@ func (e *Editorleaf) MoveCursorForward() {
 
 // Move cursor one character backward.
 func (e *Editorleaf) MoveCursorBackward() {
+	// On an image: scroll it to the right (embed_cursor.go).
+	if e.embedScrollHorizontal(-1) {
+		return
+	}
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
 
 	if e.meta.RowsPos.ColIndex == 0 {
@@ -233,6 +278,13 @@ func (e *Editorleaf) MoveCursorBackward() {
 		// previous line
 		y--
 		e.meta.RowsPos.RowIndex--
+
+		// Into a block: on its last display line (embed_cursor.go).
+		if b := e.embedAt(e.meta.RowsPos.RowIndex); b != nil {
+			e.setEmbedLine(e.meta.RowsPos.RowIndex, b.lines-1)
+			e.moveCursor(0, y)
+			return
+		}
 
 		prevBs := e.bsArray.LastBoundary(e.meta.RowsPos.RowIndex)
 
@@ -419,6 +471,10 @@ func (e *Editorleaf) MoveCursorPreviousWord() {
 
 // Move cursor to the next line.
 func (e *Editorleaf) MoveCursorNextLine() {
+	// On, into or out of the block of an embedded content (embed_cursor.go).
+	if e.embedMoveVertical(1) {
+		return
+	}
 	col := e.verticalColumn()
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
 	// gelog.Debug("x", x, "y", y)
@@ -449,6 +505,10 @@ func (e *Editorleaf) MoveCursorNextLine() {
 
 // Move cursor to the previous row.
 func (e *Editorleaf) MoveCursorPrevLine() {
+	// On, into or out of the block of an embedded content (embed_cursor.go).
+	if e.embedMoveVertical(-1) {
+		return
+	}
 	col := e.verticalColumn()
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
 
@@ -476,6 +536,9 @@ func (e *Editorleaf) MoveCursorPrevLine() {
 
 // Move cursor to the end of the line.
 func (e *Editorleaf) MoveCursorEndOfLine() {
+	if e.cursorEmbed() != nil {
+		return // on a block the cursor stays at the start of the row
+	}
 	// The content may have been replaced (SetString) by something shorter than
 	// the old cursor position; the layout cache has no entry for such a column.
 	e.meta.ClampRowsPos(e.editBuffer)
@@ -498,6 +561,9 @@ func (e *Editorleaf) MoveCursorEndOfLine() {
 // Move cursor to the beginning of the line.
 // Consider indentation
 func (e *Editorleaf) MoveCursorBeginningOfLine() {
+	if e.cursorEmbed() != nil {
+		return // on a block the cursor stays at the start of the row
+	}
 	if e.meta.RowsPos.RowIndex == 0 && e.meta.RowsPos.ColIndex == 0 {
 		gecore.Echo.AddText("Beginning of buffer")
 		return
@@ -536,6 +602,9 @@ func (e *Editorleaf) MoveCursorBeginningOfLine() {
 // Move cursor to the end of logical the line.
 // At the end of a logical line, the cursor should at the beginning of the next logical line. so I see...
 func (e *Editorleaf) MoveCursorEndOfLogicalLine() {
+	if e.cursorEmbed() != nil {
+		return // on a block the cursor stays at the start of the row
+	}
 	rows := e.editBuffer.Rows()
 	if e.meta.RowsPos.RowIndex < 0 || e.meta.RowsPos.RowIndex >= rows.Length() {
 		return
@@ -584,6 +653,9 @@ func clampColumnIndexToRow(row []byte, colIndex int) int {
 // Consider logical row
 // Consider indentation....
 func (e *Editorleaf) MoveCursorBeginningOfLogicalLine() {
+	if e.cursorEmbed() != nil {
+		return // on a block the cursor stays at the start of the row
+	}
 	if e.meta.RowsPos.RowIndex == 0 && e.meta.RowsPos.ColIndex == 0 {
 		gecore.Echo.AddText("Beginning of buffer")
 		return
@@ -708,6 +780,10 @@ func (e *Editorleaf) MoveViewHalfForward() {
 	}
 
 	e.meta.RowsPos.RowIndex = rowIndex
+	if e.embedAt(rowIndex) != nil { // on a display line of a block
+		e.setEmbedLine(rowIndex, logicalRowIndex)
+		return
+	}
 
 	e.meta.RowsPos.ColIndex, _ =
 		e.getColumnIndexClosestToCursorXPosition(
@@ -764,6 +840,10 @@ func (e *Editorleaf) MoveViewHalfBackward() {
 	}
 
 	e.meta.RowsPos.RowIndex = rowIndex
+	if e.embedAt(rowIndex) != nil { // on a display line of a block
+		e.setEmbedLine(rowIndex, logicalRowIndex)
+		return
+	}
 
 	e.meta.RowsPos.ColIndex, _ =
 		e.getColumnIndexClosestToCursorXPosition(
@@ -903,6 +983,7 @@ func (e *Editorleaf) Autoindent() {
 // backward-kill-line
 func (e *Editorleaf) BackwardKillLine() {
 	if e.meta.RowsPos.ColIndex == 0 {
+		e.DeleteRuneBackward()
 		return
 	}
 
@@ -1528,6 +1609,11 @@ func (e *Editorleaf) verticalColumn() int {
 // where the tab is) nor that of a control code (^X): on such rows the cursor
 // did not come back to the column it was in.
 func (e *Editorleaf) getColumnIndexClosestToCursorXPosition(rowIndex, indexOfLogicalRow, cursorXPos int) (colIndex, cx int) {
+	// A block of an embedded content: the cursor is at the start of the row
+	// (embed_cursor.go).
+	if e.embedAt(rowIndex) != nil {
+		return 0, 0
+	}
 	// Get the boundaries of the logical row within the physical row (and
 	// the layout of the row with them).
 	bo := e.bsArray.Boundary(rowIndex, indexOfLogicalRow)

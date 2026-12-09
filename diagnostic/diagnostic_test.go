@@ -311,3 +311,27 @@ func TestResetClearsAndStopsListening(t *testing.T) {
 		t.Fatal("Set after reset failed")
 	}
 }
+
+func TestSetFromKeepsTheOthers(t *testing.T) {
+	eb := editbuffer.NewEditBuffer(nil)
+	defer Release(eb)
+
+	Set(eb, []Item{item(0, 0, 0, 1, Warning, "server")})
+	SetFrom(eb, "lint", []Item{item(1, 0, 1, 2, Error, "lint")})
+	if n := len(Items(eb)); n != 2 {
+		t.Fatalf("len(Items) = %d, want 2", n)
+	}
+
+	// The language server publishes again: the lint stays.
+	Set(eb, nil)
+	if got := Items(eb); len(got) != 1 || got[0].Message != "lint" {
+		t.Fatalf("after Set(nil): %v", got)
+	}
+
+	// The lint runs again: the server's items stay.
+	Set(eb, []Item{item(0, 0, 0, 1, Warning, "server")})
+	SetFrom(eb, "lint", nil)
+	if got := Items(eb); len(got) != 1 || got[0].Message != "server" {
+		t.Fatalf("after SetFrom(nil): %v", got)
+	}
+}

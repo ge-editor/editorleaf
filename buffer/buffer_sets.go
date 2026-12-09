@@ -332,6 +332,7 @@ func (bss *BufferSets) RemoveByBufferFile(ff *editbuffer.EditBuffer) int {
 	diagnostic.Release(ff)
 	spell.Release(ff)
 	syntax.Release(ff)
+	ReleaseEmbedSaved(ff)
 	*bss = slices.Delete(*bss, i, i+1)
 	return i
 }

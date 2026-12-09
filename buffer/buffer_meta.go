@@ -95,6 +95,29 @@ type Meta struct {
 	// when it first shows the buffer (startupFolds), unless the text asks
 	// for its own startup state (Org's #+STARTUP).
 	RestoredFolds []FoldMark
+
+	// EmbedLine is the display line of the cursor in the block of an
+	// embedded content (an image) when the cursor is on the row of one in
+	// the inline display (editorleaf/embed_layout.go): the cursor is at the
+	// start of the row, and the block has more display lines than the row.
+	EmbedLine int
+
+	// EmbedViews are the display states of the embedded contents of this
+	// view (the scale, the horizontal scroll), by the file of the content.
+	// They belong to the view: two views of a buffer show its images each in
+	// their own way. The last one changed is kept for the file
+	// (EmbedSaved, view_state.go).
+	EmbedViews map[string]EmbedView
+}
+
+// EmbedView is the display state of an embedded content in a view.
+type EmbedView struct {
+	// Scale is the scale of the image (1: its size in pixels); 0: the
+	// initial scale (fitted in the view).
+	Scale float64
+	// ScrollX is the first column of the image shown (horizontal scroll),
+	// in cells.
+	ScrollX int
 }
 
 // FoldMark is a folded range of a view: the header row of the range and its
@@ -112,6 +135,12 @@ func (m *Meta) DeepCopy() *Meta {
 	nm := *m // 構造体の値コピー（ここが重要）
 	nm.Folds = append([]FoldMark(nil), m.Folds...)
 	nm.RestoredFolds = append([]FoldMark(nil), m.RestoredFolds...)
+	if m.EmbedViews != nil {
+		nm.EmbedViews = make(map[string]EmbedView, len(m.EmbedViews))
+		for k, v := range m.EmbedViews {
+			nm.EmbedViews[k] = v
+		}
+	}
 
 	// --- ポインタフィールドだけ個別処理 ---
 	/* if m.Mark != nil {

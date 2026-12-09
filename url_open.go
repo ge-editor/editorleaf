@@ -168,6 +168,10 @@ func openURL(url string) error {
 // opener. When it cannot be opened (no opener, no desktop: ge over ssh) the
 // URL is put in the kill buffer, which is the clipboard too.
 func (e *Editorleaf) OpenURL() {
+	// On an image: its file with its application (embed_open.go).
+	if e.OpenEmbedExternally() {
+		return
+	}
 	pos := e.meta.RowsPos
 
 	row := e.editBuffer.Rows().Row(pos.RowIndex)

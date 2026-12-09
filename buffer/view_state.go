@@ -1,11 +1,13 @@
 // editorleaf/buffer/view_state.go
 //
-// The view state of a file (the cursor position and the folded ranges) kept
-// between sessions, one small JSON file per file in ViewStateDir:
+// The view state of a file (the cursor position, the folded ranges and the
+// display states of its images) kept between sessions, one small JSON file
+// per file in ViewStateDir:
 //
 //	{"version":1,"path":"/home/u/notes.org",
 //	 "cursor":{"row":120,"col":4,"line":"9c2e…"},
-//	 "folds":[{"kind":"subtree","row":12,"line":"5a1f…"}]}
+//	 "folds":[{"kind":"subtree","row":12,"line":"5a1f…"}],
+//	 "embeds":[{"path":"/home/u/img/a.png","scale":1.5,"scroll_x":8}]}
 //
 // A file of its own per file, written atomically (a temporary file renamed),
 // so that a state is read only when its file is opened, several ge processes
@@ -68,6 +70,16 @@ type viewState struct {
 	Path    string     `json:"path"`
 	Cursor  viewCursor `json:"cursor"`
 	Folds   []viewFold `json:"folds,omitempty"`
+	// Embeds are the display states of the images (embed_state.go), by the
+	// file of the image: an image added, removed or moved in the text does
+	// not take the state of another one.
+	Embeds []viewEmbed `json:"embeds,omitempty"`
+}
+
+type viewEmbed struct {
+	Path    string  `json:"path"`
+	Scale   float64 `json:"scale,omitempty"`
+	ScrollX int     `json:"scroll_x,omitempty"`
 }
 
 type viewCursor struct {
@@ -156,8 +168,9 @@ func SaveState(eb *editbuffer.EditBuffer, m *Meta) error {
 		}
 	}
 	sort.Slice(vs.Folds, func(i, j int) bool { return vs.Folds[i].Row < vs.Folds[j].Row })
+	vs.Embeds = embedSavedList(eb)
 
-	if vs.Cursor.Row == 0 && vs.Cursor.Col == 0 && len(vs.Folds) == 0 {
+	if vs.Cursor.Row == 0 && vs.Cursor.Col == 0 && len(vs.Folds) == 0 && len(vs.Embeds) == 0 {
 		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -310,6 +323,12 @@ func (bs *bufferSet) restoreState() {
 			return
 		}
 		vs = viewState{Cursor: viewCursor{Row: old.RowsPos.RowIndex, Col: old.RowsPos.ColIndex}}
+	}
+
+	for _, em := range vs.Embeds {
+		if em.Path != "" {
+			SetEmbedSavedView(bs.EditBuffer, em.Path, EmbedView{Scale: em.Scale, ScrollX: em.ScrollX})
+		}
 	}
 
 	m := newMeta()

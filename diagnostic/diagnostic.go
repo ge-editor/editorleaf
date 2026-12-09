@@ -43,6 +43,10 @@ type Item struct {
 	Message    string
 	Source     string
 	Code       string
+
+	// producer is who gave the item: "" for Set (the language server), the
+	// name given to SetFrom otherwise. An update replaces only its own items.
+	producer string
 }
 
 // Styles of the diagnostic spans. A span replaces the style of the text it
@@ -169,9 +173,17 @@ func Subscribe(eb *editbuffer.EditBuffer, target *highlight.HighlightsLayer, pri
 	}
 }
 
-// Set replaces all diagnostics of eb. nil or an empty slice clears them.
-// items is copied.
+// Set replaces the diagnostics of eb that were given by Set (the language
+// server); those of SetFrom stay. nil or an empty slice clears them. items is
+// copied.
 func Set(eb *editbuffer.EditBuffer, items []Item) {
+	SetFrom(eb, "", items)
+}
+
+// SetFrom replaces the diagnostics of eb given by producer (a checker other
+// than the language server, such as "lint"), leaving those of the others.
+// nil or an empty slice clears them. items is copied.
+func SetFrom(eb *editbuffer.EditBuffer, producer string, items []Item) {
 	if eb == nil {
 		return
 	}
@@ -184,7 +196,12 @@ func Set(eb *editbuffer.EditBuffer, items []Item) {
 		return // nothing stored and nothing to store
 	}
 
-	e.items = slices.Clone(items)
+	next := slices.DeleteFunc(slices.Clone(e.items), func(it Item) bool { return it.producer == producer })
+	for _, it := range items {
+		it.producer = producer
+		next = append(next, it)
+	}
+	e.items = next
 	slices.SortStableFunc(e.items, func(a, b Item) int {
 		if c := cmpPos(a.Start, b.Start); c != 0 {
 			return c

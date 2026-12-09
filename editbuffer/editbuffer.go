@@ -331,7 +331,12 @@ func (eb *EditBuffer) Save() (Result, error) {
 			return result, err
 		}
 
-		formatted, err := (*eb.langMode).Formatting(sourceBytes)
+		var formatted []byte
+		if ff, ok := (*eb.langMode).(lang.FileFormatter); ok {
+			formatted, err = ff.FormattingFile(eb.path, sourceBytes)
+		} else {
+			formatted, err = (*eb.langMode).Formatting(sourceBytes)
+		}
 		// A file that is formatted already is not replaced with itself:
 		// that told every listener (tree-sitter, the language server, the
 		// layouts) that the whole text had changed.

@@ -17,6 +17,7 @@ import (
 	"github.com/ge-editor/editorleaf/highlight"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/define"
+	"github.com/ge-editor/gecore/graphics"
 	"github.com/ge-editor/gecore/marks"
 	"github.com/ge-editor/gecore/screen"
 	"github.com/ge-editor/gecore/tree"
@@ -152,6 +153,17 @@ type Editorleaf struct {
 	// concealOff turns the concealing off (conceal.go).
 	concealOff bool
 
+	// The embedded contents (embed_layout.go): embedSource shows the
+	// references as text in this view; embedGen changes with what the view
+	// shows of them (paneState); shownImages are the images the last draw
+	// put on the screen.
+	embedSource bool
+	embedGen    uint64
+	shownImages []graphics.ID
+	// embedLineRow is the row Meta.EmbedLine was set for (embed_cursor.go):
+	// on another row the cursor is on the first display line of a block.
+	embedLineRow int
+
 	lineNumberWidth int
 
 	// cursorLineRow1 is the edit-area row (relative, 1-based; 0 = none) of
@@ -270,6 +282,8 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 	if e.meta.RowsPos != before { // e.meta is never nil (see setBuffer)
 		e.echoDiagnosticAtCursor()
 	}
+	// On an embedded content: its state (embed_info.go).
+	e.echoEmbedAtCursor()
 
 	return s, res
 }
@@ -342,11 +356,13 @@ func (e *Editorleaf) Draw(ctx context.Context) bool {
 		if screen.PaneCellsIntact(e.shownFrame) && e.paneState(gen) == e.drawnState {
 			e.shownFrame = screen.Frame()
 			e.replayCursor()
+			e.touchShownImages() // its images are still on the screen
 			return false
 		}
 	}
 
 	e.shownFrame = 0 // until it is drawn completely
+	e.shownImages = e.shownImages[:0]
 	if e.drawEditorleaf(ctx) {
 		return true
 	}
@@ -1367,6 +1383,11 @@ func (e *Editorleaf) drawLineWithCompute(
 	}
 	rowSnapshot := *rowPtr
 
+	// A row shown as the block of an embedded content (embed_layout.go).
+	if b := e.embedBlock(rowIndex, []byte(rowSnapshot)); b != nil {
+		return e.layoutEmbedRow(startScreenY, rowIndex, cursorLogicalCY, isDraw, []byte(rowSnapshot), rowIndex == rowsLen-1, b)
+	}
+
 	var breakpoint Boundary
 	lines := vLines{
 		r:          &rowSnapshot,
@@ -1774,6 +1795,10 @@ func (e *Editorleaf) drawLine(
 			true,
 		)
 	*/
+
+	if e.bsArray.rows[rowIndex].Embed != nil {
+		return e.drawEmbedRow(startScreenY, rowIndex, cursorLogicalCY)
+	}
 
 	contentWidth := e.editArea.Width - e.lineNumberWidth
 

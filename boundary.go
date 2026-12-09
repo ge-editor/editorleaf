@@ -101,6 +101,10 @@ type RowLayout struct {
 	// (conceal.go): the layout is made again when that changes (the cursor
 	// comes to the row or leaves it).
 	Concealed bool
+
+	// Embed is the block of an embedded content the row is shown as
+	// (embed_layout.go), nil for a row of text.
+	Embed *embedLayout
 }
 
 // --------------------
@@ -298,6 +302,10 @@ func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
 	if row.Boundaries == nil || len(row.RuneWidthCache) != r.Length()+1 {
 		return true
 	}
+	// A block of an embedded content that came, went or changed.
+	if b.editor.embedStale(rowIndex, row, []byte(*r)) {
+		return true
+	}
 	// Concealed parts that come or go (conceal.go).
 	return row.Concealed != (len(b.editor.concealRanges(rowIndex, []byte(*r))) > 0)
 }
@@ -355,12 +363,18 @@ func (b *BoundariesArray) CursorPositionOnScreenLogicalRow(rowIndex, colIndex in
 		return
 	}
 
+	if b.rows[rowIndex].Embed != nil {
+		return 0, b.editor.embedLineOf(rowIndex), nil
+	}
 	cell := b.rows[rowIndex].RuneWidthCache[colIndex]
 	return int(cell.twl), int(cell.lri), nil
 }
 
 func (b *BoundariesArray) GetIndexOfLogicalRow(rowIndex, colIndex int) int {
 	b.ensureLayoutComputed(rowIndex)
+	if b.rows[rowIndex].Embed != nil {
+		return b.editor.embedLineOf(rowIndex)
+	}
 	cell := b.rows[rowIndex].RuneWidthCache[colIndex]
 	return int(cell.lri)
 }

@@ -53,6 +53,8 @@ type paneState struct {
 	outline    uint64
 	foldGen    uint64 // the folds of the view, and the ranges they hide
 	foldRanges uint64
+	embedGen   uint64 // the display of the embedded contents (embed_layout.go)
+	embedLine  int
 
 	// The mode line
 	workspace string
@@ -92,6 +94,8 @@ func (e *Editorleaf) paneState(gen uint64) paneState {
 		outline:    outlineVer,
 		foldGen:    foldGen,
 		foldRanges: foldRanges,
+		embedGen:   e.embedGen,
+		embedLine:  e.meta.EmbedLine,
 
 		workspace: e.modelineWorkspaceName(),
 		dispPath:  eb.GetDispPath(),
