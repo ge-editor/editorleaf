@@ -166,7 +166,15 @@ func sameMarkSpans(hl *highlight.Highlights, order []editbuffer.RowsPos, isLast 
 // (trailingWhitespaceStart, kept in RowLayout when the row is laid out: it is
 // not looked for again in every draw).
 func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layoutCell, trailingStart, hangingIndentWidth int) {
-	if e.mode != ModeEditor || len(cache) == 0 {
+	if len(cache) == 0 {
+		return
+	}
+	if e.mode != ModeEditor {
+		// A viewer in the minibuffer (F1, ESC x info) shows its own mark
+		// (ViewerMark), as the editor shows its marks; nothing else.
+		if e.mode == ModeMinibuffer && e.meta != nil && e.meta.HighlightLayer != nil {
+			e.paintMarks(rowIndex, startScreenY, cache, hangingIndentWidth)
+		}
 		return
 	}
 
@@ -197,22 +205,7 @@ func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layout
 		return
 	}
 	e.paintMisspelled(rowIndex, startScreenY, cache, hangingIndentWidth)
-	// Only the spans of this row are looked at (they are sorted, see
-	// refreshMarkHighlights and multiCursor.positions).
-	if hl := e.meta.HighlightLayer.Peek(highlight.LayerMark); hl != nil {
-		for _, sp := range hl.SpansStartingOnRow(rowIndex) {
-			cell, ok := cellAt(cache, sp, rowIndex)
-			if !ok {
-				continue
-			}
-
-			bg := theme.ColorMarkBackground
-			if sp.Color == theme.ColorLastMark {
-				bg = theme.ColorLastMarkBackground
-			}
-			e.paintMarkCell(startScreenY, hangingIndentWidth, cell, cell.Style.Background(bg))
-		}
-	}
+	e.paintMarks(rowIndex, startScreenY, cache, hangingIndentWidth)
 	if hl := e.meta.HighlightLayer.Peek(highlight.LayerCursor); hl != nil {
 		for _, sp := range hl.SpansStartingOnRow(rowIndex) {
 			cell, ok := cellAt(cache, sp, rowIndex)
@@ -224,6 +217,29 @@ func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layout
 				Background(theme.ColorMultiCursorBackground)
 			e.paintCell(startScreenY, hangingIndentWidth, cell, style)
 		}
+	}
+}
+
+// paintMarks paints the marks of the row (highlight.LayerMark) over its
+// cells: the last one set in theme.ColorLastMark, the others in
+// theme.ColorMark. Only the spans of this row are looked at (they are sorted,
+// see refreshMarkHighlights).
+func (e *Editorleaf) paintMarks(rowIndex, startScreenY int, cache []layoutCell, hangingIndentWidth int) {
+	hl := e.meta.HighlightLayer.Peek(highlight.LayerMark)
+	if hl == nil {
+		return
+	}
+	for _, sp := range hl.SpansStartingOnRow(rowIndex) {
+		cell, ok := cellAt(cache, sp, rowIndex)
+		if !ok {
+			continue
+		}
+
+		bg := theme.ColorMarkBackground
+		if sp.Color == theme.ColorLastMark {
+			bg = theme.ColorLastMarkBackground
+		}
+		e.paintMarkCell(startScreenY, hangingIndentWidth, cell, cell.Style.Background(bg))
 	}
 }
 
