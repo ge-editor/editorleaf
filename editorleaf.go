@@ -288,30 +288,6 @@ func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatc
 	return s, res
 }
 
-func (e *Editorleaf) DispatchMouse(ev tcell.EventMouse) /* (string, keychord.KeyDispatchTransition) */ {
-	// A click or a scroll is not typing: what is typed after it is a new
-	// undo step.
-	if e.editBuffer != nil && e.editBuffer.UndoAction != nil {
-		e.editBuffer.UndoAction.Seal()
-	}
-	// gelog.Info("e.keyDispatcher")
-
-	btn := ev.Buttons()
-	if btn&tcell.WheelDown != 0 {
-		// x, y := ev.Position()
-		/* _, y := ev.Position()
-		gelog.Debug("Mouse", "y", y)
-		if y > 0 {
-			e.MoveCursorNextLine()
-		} else {
-			e.MoveCursorPrevLine()
-		} */
-		// マウスホイール下回転処理
-		// -> 画面の表示開始行（ScrollTop）を +1〜3 行動かす
-		// x, y := ev.Position() を使ってマウスカーソル下の要素だけスクロールさせることも可能
-	}
-}
-
 // --------------------
 // Methods of gecore Leaf interface
 // --------------------
