@@ -51,6 +51,7 @@ func (e *Editorleaf) Commands() []excommand.ExCommand {
 		e.reloadEncodingCommand(),
 		e.newlineCommand(),
 		e.reloadFileCommand(),
+		e.diskWatchCommand(),
 
 		e.spellCommand(),
 		e.spellCorrectCommand(),

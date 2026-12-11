@@ -180,3 +180,55 @@ func TestRefreshDeletedWithoutFile(t *testing.T) {
 		t.Fatal("a file that never existed is not deleted")
 	}
 }
+
+func TestDiskWatchOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.txt")
+	base := time.Now().Add(-time.Hour)
+	writeAt(t, path, "one\n", base)
+
+	eb := NewEditBuffer(nil)
+	eb.UndoAction = NewUndoStack()
+	eb.SetPath(path)
+	if err := eb.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if !eb.DiskWatched() || eb.StateMark() != "--" {
+		t.Fatalf("watched=%v mark=%q", eb.DiskWatched(), eb.StateMark())
+	}
+
+	eb.SetDiskWatch(false)
+	if eb.StateMark() != "~-" {
+		t.Errorf("mark = %q, want ~-", eb.StateMark())
+	}
+	writeAt(t, path, "two\n", base.Add(time.Minute))
+	if eb.ChangedOnDisk() {
+		t.Error("a change is reported for a buffer that is not watched")
+	}
+	// The question before a save still sees it.
+	if !eb.DiskDiffers() {
+		t.Error("DiskDiffers must not depend on the watch")
+	}
+	// Reloading keeps the watch off.
+	if err := eb.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if eb.DiskWatched() {
+		t.Error("reload turned the watch on")
+	}
+
+	// A deletion is not told, but the mode line shows it.
+	now := time.Now()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	eb.refreshDeleted(now)
+	eb.refreshDeleted(now.Add(settleTime))
+	if !eb.DeletedOnDisk() || eb.DeletionUntold() || eb.StateMark() != StateMarkDeleted {
+		t.Errorf("deleted=%v untold=%v mark=%q", eb.DeletedOnDisk(), eb.DeletionUntold(), eb.StateMark())
+	}
+
+	eb.SetDiskWatch(true)
+	if !eb.DeletionUntold() {
+		t.Error("watched again: the deletion is not told")
+	}
+}

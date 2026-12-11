@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/gdamore/tcell/v3"
 
@@ -69,8 +70,11 @@ func RefreshDeletedFiles() bool {
 //
 // The question is asked once for a change: whatever the answer is (also C-g),
 // the file is not asked about again until it changes once more. ESC x
-// reload-file reloads it later. A deletion is told once too (until the file
-// comes back and is deleted again); the mode line marks it meanwhile.
+// reload-file reloads it later. "i" stops watching the file for this buffer
+// until it is closed (EditBuffer.SetDiskWatch; the mode line shows ~- or ~*,
+// ESC x disk-watch turns it on again): only the question before a save is
+// left. A deletion is told once too (until the file comes back and is deleted
+// again); the mode line marks it meanwhile.
 func CheckExternalChange() {
 	if !ActiveFileChangedOnDisk() {
 		return
@@ -84,9 +88,9 @@ func CheckExternalChange() {
 	eb.IgnoreDiskChange()
 
 	base := filepath.Base(eb.GetPath())
-	prompt := fmt.Sprintf("%s was changed on disk. Reload it? [y/n]: ", base)
+	prompt := fmt.Sprintf("%s was changed on disk. Reload it? (i: stop watching) [y/n/i]: ", base)
 	if eb.IsDirtyFlag() {
-		prompt = fmt.Sprintf("%s was changed on disk and has unsaved changes. Discard them and reload? [y/n]: ", base)
+		prompt = fmt.Sprintf("%s was changed on disk and has unsaved changes. Discard them and reload? (i: stop watching) [y/n/i]: ", base)
 	}
 
 	// A key sequence that was started (C-x ...) must not go on after the
@@ -103,6 +107,11 @@ func CheckExternalChange() {
 			case "n", "N":
 				mb.Close()
 				gecore.Echo.AddText("Not reloaded: " + base + " differs from the file on disk").
+					WithStyle(theme.ColorEchoYellow)
+			case "i", "I":
+				mb.Close()
+				eb.SetDiskWatch(false)
+				gecore.Echo.AddText("Not watching " + base + " for changes on disk (saving still checks; ESC x disk-watch to resume)").
 					WithStyle(theme.ColorEchoYellow)
 			}
 			return "", keychord.DispatchExecuted
@@ -153,6 +162,43 @@ func (e *Editorleaf) ReloadFile() {
 
 	gecore.Echo.AddText("Reloaded " + path).WithStyle(theme.ColorEchoGreen)
 	echoLoadWarnings(eb)
+}
+
+// diskWatchCommand is the ESC x "disk-watch" command: turn the watch of the
+// file on disk for this buffer off or on (EditBuffer.SetDiskWatch). "on" or
+// "off" sets it; without an argument it is switched.
+func (e *Editorleaf) diskWatchCommand() *Command {
+	cmd := &Command{
+		CommandName:        "disk-watch",
+		CommandDescription: "Watch the file for changes on disk (on/off; without an argument, switch)",
+	}
+	cmd.Run = func(ctx context.Context, args []string) (bool, error) {
+		eb := e.editBuffer
+		if eb.GetPath() == "" {
+			gecore.Echo.AddText("The buffer has no file").WithStyle(theme.ColorEchoYellow)
+			return true, nil
+		}
+		watch := !eb.DiskWatched()
+		switch strings.ToLower(commandText(args, cmd.CommandName)) {
+		case "":
+		case "on":
+			watch = true
+		case "off":
+			watch = false
+		default:
+			return true, fmt.Errorf("disk-watch: on or off")
+		}
+		eb.SetDiskWatch(watch)
+		base := filepath.Base(eb.GetPath())
+		if watch {
+			gecore.Echo.AddText("Watching " + base + " for changes on disk")
+		} else {
+			gecore.Echo.AddText("Not watching " + base + " for changes on disk (saving still checks)").
+				WithStyle(theme.ColorEchoYellow)
+		}
+		return true, nil
+	}
+	return cmd
 }
 
 // reloadFileCommand is the ESC x "reload-file" command: reload the file of

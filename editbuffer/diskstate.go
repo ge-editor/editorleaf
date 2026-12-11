@@ -63,12 +63,13 @@ func (eb *EditBuffer) setDisk(mt time.Time, size int64, ok bool) {
 // the buffer was read from it or written to it.
 //
 // It is false for a buffer without a file, for a file that was deleted, for a
-// file that was changed less than a second ago (it may still be written), and
-// for a change the user chose not to reload (IgnoreDiskChange) until the file
-// changes again. It only reads the state of the file; it is cheap enough to
-// call every few seconds.
+// file that was changed less than a second ago (it may still be written), for
+// a change the user chose not to reload (IgnoreDiskChange) until the file
+// changes again, and for a buffer whose file is not watched (SetDiskWatch).
+// It only reads the state of the file; it is cheap enough to call every few
+// seconds.
 func (eb *EditBuffer) ChangedOnDisk() bool {
-	if !eb.disk.known {
+	if !eb.disk.known || eb.diskUnwatched {
 		return false
 	}
 	mt, size, ok := statRegular(eb.path)
@@ -86,6 +87,18 @@ func (eb *EditBuffer) ChangedOnDisk() bool {
 	}
 	return true
 }
+
+// SetDiskWatch sets whether the changes of the file on disk are watched for
+// this buffer. Not watched, ChangedOnDisk is always false and a deletion is
+// not told (DeletionUntold), so nothing is asked; DeletedOnDisk still shows
+// it in the mode line, and DiskDiffers (the question before a save) is not
+// affected. It lasts until the buffer is closed: saving and reloading keep
+// it.
+func (eb *EditBuffer) SetDiskWatch(watch bool) { eb.diskUnwatched = !watch }
+
+// DiskWatched reports whether the changes of the file on disk are watched
+// for this buffer (see SetDiskWatch). It is true unless they were turned off.
+func (eb *EditBuffer) DiskWatched() bool { return !eb.diskUnwatched }
 
 // IgnoreDiskChange makes ChangedOnDisk false for the file as it is now, until
 // the file is changed again. The content of the buffer is not touched.
@@ -177,8 +190,11 @@ func (eb *EditBuffer) DeletedOnDisk() bool { return eb.disk.deleted }
 
 // DeletionUntold reports whether the file was deleted and the user was not
 // told yet (MarkDeletionTold). A file that comes back and is deleted again is
-// told again.
-func (eb *EditBuffer) DeletionUntold() bool { return eb.disk.deleted && !eb.disk.deletedTold }
+// told again. It is false for a buffer whose file is not watched
+// (SetDiskWatch).
+func (eb *EditBuffer) DeletionUntold() bool {
+	return eb.disk.deleted && !eb.disk.deletedTold && !eb.diskUnwatched
+}
 
 // MarkDeletionTold records that the user was told about the deletion.
 func (eb *EditBuffer) MarkDeletionTold() { eb.disk.deletedTold = true }
@@ -189,8 +205,13 @@ func (eb *EditBuffer) MarkDeletionTold() { eb.disk.deletedTold = true }
 //	DD  the file was deleted on disk (DeletedOnDisk)
 //	%*  read-only and modified
 //	%%  read-only
+//	~*  modified, the file on disk is not watched (SetDiskWatch)
+//	~-  the file on disk is not watched
 //	**  modified
 //	--  none of these
+//
+// The first ones win: a read-only buffer shows %% or %* also when its file is
+// not watched (it is not saved, so nothing can be overwritten).
 func (eb *EditBuffer) StateMark() string {
 	switch {
 	case eb.DeletedOnDisk():
@@ -199,6 +220,10 @@ func (eb *EditBuffer) StateMark() string {
 		return "%*"
 	case eb.IsReadonly():
 		return "%%"
+	case eb.diskUnwatched && eb.IsDirtyFlag():
+		return "~*"
+	case eb.diskUnwatched:
+		return "~-"
 	case eb.IsDirtyFlag():
 		return "**"
 	}

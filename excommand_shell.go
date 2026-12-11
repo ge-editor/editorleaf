@@ -51,51 +51,62 @@ func (e *Editorleaf) shellInContentDirCommand() *Command {
 				return true, err
 			}
 
-			shell := os.Getenv("SHELL")
-			if shell == "" {
-				shell = "sh"
-			}
-			shellPath, err := exec.LookPath(shell)
-			if err != nil {
-				shellPath, err = exec.LookPath("sh")
-				if err != nil {
-					return true, err
-				}
-			}
-
-			cmd, cleanup, err := interactiveShellCommand(ctx, shellPath)
-			if err != nil {
-				return true, err
-			}
-			defer cleanup()
-
-			term := screen.Get()
-			// Give the terminal away (not Suspend: it sends SIGSTOP to ge,
-			// which is intended for Ctrl+Z job control).
-			term.SuspendTerminal()
-			cmd.Dir = absDir
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-			if cmd.Env == nil {
-				cmd.Env = os.Environ()
-			}
-			ps1Set := false
-			for i, env := range cmd.Env {
-				if strings.HasPrefix(env, "PS1=") {
-					cmd.Env[i] = "PS1=ge-shell> "
-					ps1Set = true
-				}
-			}
-			if !ps1Set {
-				cmd.Env = append(cmd.Env, "PS1=ge-shell> ")
-			}
-			runErr := cmd.Run()
-			resumeErr := term.Resume()
-			if runErr != nil {
-				return true, runErr
-			}
-			return true, resumeErr
+			return true, RunInteractiveShell(ctx, absDir)
 		},
 	}
+}
+
+// RunInteractiveShell gives the terminal away, runs an interactive $SHELL
+// (sh when it is unset or not found) in dir, and takes the terminal again
+// when the shell exits. It is ESC x shell (Alt+z) for a directory the caller
+// chose; ge uses it for the shell in the workspace directory (F8).
+//
+// It does not send SIGSTOP to ge (Screen.Suspend, Ctrl+Z): the shell is a
+// child of ge and `exit` returns to the editor.
+func RunInteractiveShell(ctx context.Context, dir string) error {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "sh"
+	}
+	shellPath, err := exec.LookPath(shell)
+	if err != nil {
+		shellPath, err = exec.LookPath("sh")
+		if err != nil {
+			return err
+		}
+	}
+
+	cmd, cleanup, err := interactiveShellCommand(ctx, shellPath)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	term := screen.Get()
+	// Give the terminal away (not Suspend: it sends SIGSTOP to ge, which is
+	// intended for Ctrl+Z job control).
+	term.SuspendTerminal()
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	ps1Set := false
+	for i, env := range cmd.Env {
+		if strings.HasPrefix(env, "PS1=") {
+			cmd.Env[i] = "PS1=ge-shell> "
+			ps1Set = true
+		}
+	}
+	if !ps1Set {
+		cmd.Env = append(cmd.Env, "PS1=ge-shell> ")
+	}
+	runErr := cmd.Run()
+	resumeErr := term.Resume()
+	if runErr != nil {
+		return runErr
+	}
+	return resumeErr
 }
 
 // interactiveShellCommand returns the command and a cleanup function.

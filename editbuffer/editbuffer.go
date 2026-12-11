@@ -35,6 +35,10 @@ type EditBuffer struct {
 	// disk is the state of the file when it was last read or written
 	// (see diskstate.go).
 	disk diskState
+	// diskUnwatched: the user chose not to be asked about changes of the file
+	// on disk for this buffer (SetDiskWatch). Unlike disk it is kept when
+	// the file is saved or reloaded; it lasts until the buffer is closed.
+	diskUnwatched bool
 
 	langMode *lang.Mode
 
