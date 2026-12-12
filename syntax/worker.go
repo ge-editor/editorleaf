@@ -1,6 +1,3 @@
-// worker_a.go
-// 2026-10-03 Sat
-
 package syntax
 
 import (
@@ -121,8 +118,6 @@ func (w *Worker) wakeUp() {
 // onChange is the EditBuffer change listener. See the threading note on
 // Worker: this runs on the UI goroutine and must be fast and non-blocking.
 func (w *Worker) onChange(c editbuffer.Change) {
-	// gelog.Debug("syntax", "onChange", c)
-
 	// The outline is rebuilt asynchronously; until it arrives, keep its rows
 	// on the right lines (see entry.shiftOutline). UI goroutine, short.
 	w.out.shiftOutline(c)
@@ -279,97 +274,10 @@ func (w *Worker) requeue(rest []editbuffer.Change) {
 	w.wakeUp()
 }
 
-/* func (w *Worker) run() {
-	defer close(w.done)
-	defer w.parser.Close()
-
-	for {
-		select {
-		case <-w.quit:
-			return
-		case <-w.wake:
-		}
-
-		w.mu.Lock()
-		select {
-		case <-w.quit:
-			w.mu.Unlock()
-			return
-		default:
-		}
-		reset, snapshot := w.needsReset, w.snapshot
-		changes := w.pending
-		w.needsReset, w.snapshot, w.pending = false, nil, nil
-		ctx, cancel := context.WithCancel(context.Background())
-		w.activeCancel = cancel
-		w.mu.Unlock()
-		deferCancel := func() {
-			cancel()
-			w.mu.Lock()
-			if w.activeCancel != nil {
-				w.activeCancel = nil
-			}
-			w.mu.Unlock()
-		}
-
-		if reset {
-			w.li.Reset(snapshot)
-			w.src = []byte(snapshot.JoinString([]byte{'\n'}))
-			w.desynced = false
-
-			w.parser.Parse(ctx, w.src)
-			canceled := ctx.Err() != nil
-			deferCancel()
-			if !canceled {
-				w.publish()
-			}
-			continue
-		}
-
-		if w.desynced || len(changes) == 0 {
-			deferCancel()
-			continue
-		}
-
-		ok := true
-		for _, c := range changes {
-			if ctx.Err() != nil {
-				break
-			}
-			if !w.applyChange(ctx, c) {
-				ok = false
-				break
-			}
-		}
-		// On desync, applyChange already cleared the layer; publishing
-		// here would immediately refill it with the parser's now-stale
-		// spans, undoing that.
-		canceled := ctx.Err() != nil
-		deferCancel()
-		if ok && !canceled {
-			w.publish()
-		}
-	}
-} */
-
 // applyChange updates li/src for one change and feeds it to the parser.
 // It returns false if the change could not be applied (li is out of sync
 // with the buffer); the caller stops processing the rest of the batch and
 // waits for a ChangeReset to recover. See the desynced field comment.
-/* func (w *Worker) applyChange(ctx context.Context, c editbuffer.Change) bool {
-	e, ok := w.li.Apply(c)
-	if !ok {
-		w.desynced = true
-		w.dispatchUI(func() {
-			clearLayer(w.target, w.priority) // avoid showing highlighting for a now-wrong tree
-		})
-		return false
-	}
-
-	w.src = spliceBytes(w.src, e.StartByte, e.OldEndByte, e.NewEndByte, c.TextLF())
-	w.parser.Edit(ctx, toSyntaxEdit(e), w.src)
-	return true
-} */
 func (w *Worker) applyChange(ctx context.Context, c editbuffer.Change) bool {
 	e, ok := w.li.Apply(c)
 	if !ok {
@@ -419,7 +327,6 @@ func (w *Worker) dispatchUI(fn func()) {
 // never been written to yet (its backing slice starts at length 0).
 func clearLayer(h *highlight.HighlightsLayer, priority int) {
 	if priority < len(*h) {
-		// h.Clear(priority)
 		h.Highlights(priority).Clear()
 	}
 }

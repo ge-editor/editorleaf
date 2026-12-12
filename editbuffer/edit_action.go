@@ -1,11 +1,5 @@
 package editbuffer
 
-import (
-	"fmt"
-
-	"github.com/ge-editor/gelog"
-)
-
 // NewUndoStack creates a new UndoStack.
 func NewUndoStack() *UndoStack {
 	return &UndoStack{
@@ -170,13 +164,6 @@ func (u *UndoStack) PushAction(a *EditAction, beAbleToJoin bool) {
 		return
 	}
 
-	gelog.Debug(
-		"PushAction",
-		"after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex),
-		"before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex),
-		"data", a.Data.JoinString([]byte{'\n'}),
-	)
-
 	// Make a complete copy before storing the action in the undo stack.
 	actionCopy := *a
 	actionCopy.Data = a.Data.CloneRows()
@@ -281,25 +268,9 @@ func (u *UndoStack) SetSavePoint() {
 }
 
 // IsDirty reports whether the current position differs from the saved state.
-/* func (u *UndoStack) IsDirty() bool {
-	return u.index != u.saveMark
-}
-*/
-
-// IsDirty reports whether the current position differs from the saved state.
 func (u *UndoStack) IsDirty() bool {
 	return u.saveMark < 0 || u.index != u.saveMark
 }
-
-// clearRedo discards all actions after the current position.
-/* func (u *UndoStack) clearRedo() {
-	if u.index >= len(u.stack) {
-		return
-	}
-
-	u.stack = u.stack[:u.index]
-}
-*/
 
 // clearRedo discards all actions after the current position.
 func (u *UndoStack) clearRedo() {

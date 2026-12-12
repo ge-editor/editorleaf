@@ -6,7 +6,6 @@ import (
 
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore"
-	"github.com/ge-editor/gelog"
 )
 
 // --------------------
@@ -187,10 +186,6 @@ func (e *Editorleaf) DeleteWordBackward() {
 }
 
 func (e *Editorleaf) deleteWordRegion(start, stop editbuffer.RowsPos) {
-	gelog.Debug("deleteWordRegion",
-		"start", fmt.Sprintf("%d:%d", start.RowIndex, start.ColIndex),
-		"stop", fmt.Sprintf("%d:%d", stop.RowIndex, stop.ColIndex))
-
 	if cmpRowsPos(start, stop) >= 0 {
 		return // the cursor could not move (the movement said so)
 	}

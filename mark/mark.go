@@ -93,8 +93,6 @@ type ExtraData struct {
 }
 
 func Equals(a, b *Mark) bool {
-	// gelog.Debug("mark Equals", "m", *a, "a", *b)
-
 	// The ID is the identity of a workspace; the name and file may change.
 	// Marks saved before IDs existed are compared by name and file.
 	var sameWorkspace bool

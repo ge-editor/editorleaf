@@ -55,13 +55,13 @@ func TestFindURL(t *testing.T) {
 
 func TestTrimURL(t *testing.T) {
 	for in, want := range map[string]string{
-		"https://a.example/x.":     "https://a.example/x",
-		"https://a.example/x?!":    "https://a.example/x",
-		"https://a.example/(x)":    "https://a.example/(x)",
-		"https://a.example/(x))":   "https://a.example/(x)",
-		"https://a.example/x]":     "https://a.example/x",
-		"https://a.example/x*":     "https://a.example/x",
-		"https://a.example/x/":     "https://a.example/x/",
+		"https://a.example/x.":   "https://a.example/x",
+		"https://a.example/x?!":  "https://a.example/x",
+		"https://a.example/(x)":  "https://a.example/(x)",
+		"https://a.example/(x))": "https://a.example/(x)",
+		"https://a.example/x]":   "https://a.example/x",
+		"https://a.example/x*":   "https://a.example/x",
+		"https://a.example/x/":   "https://a.example/x/",
 	} {
 		if got := trimURL(in); got != want {
 			t.Errorf("trimURL(%q) = %q, want %q", in, got, want)

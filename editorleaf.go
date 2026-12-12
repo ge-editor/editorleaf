@@ -66,7 +66,6 @@ func newEditorLeaf() *Editorleaf {
 			gecore.Echo.AddText(err.Error()).WithStyle(theme.ColorEchoRed)
 		}
 
-		// gelog.Info("CloseGuardManager.Register", "BufferSets", BufferSets)
 		gecore.QuitGuardManager.Register(NewQuitGuard(BufferSets), gecore.GuardWaitResolved)
 	}
 	e := &Editorleaf{
@@ -234,12 +233,10 @@ func (e *Editorleaf) SetKeyDispatcher(km *keychord.RootNode) {
 var lastEditedEditor *Editorleaf
 
 func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-	// gelog.Info("e.keyDispatcher")
 	if e.mode == ModeEditor {
 		lastEditedEditor = e
 	}
 	if e.keyDispatcher == nil {
-		// gelog.Info("e.keyDispatcher == nil")
 		return "", keychord.DispatchNotFound
 	}
 
@@ -451,11 +448,12 @@ func (e *Editorleaf) MinibufferMode(mode Mode) {
 
 // --------------------
 // SyncEditor
-// undo/redo の同期も必要
+// undo/redo also needs to be synchronized
 // --------------------
 
 /*
-formatter 前後の差分を下記の形式に落とし込みをする必要がある
+The diff between before and after the formatter needs to be expressed
+in the following form:
 
 []EditOp{
  Insert{},
@@ -480,18 +478,10 @@ func (e *Editorleaf) syncCursorAndBufferForEdit(sync syncType, start, end editbu
 
 	// Synchronize cursor positions in the buffer sets associated with the edited file.
 	for _, buffSet := range *BufferSets {
-		// Skip if this buffer set is not linked to the file being edited.
-		/*
-			if buffSet.EditBuffer != e.editBuffer {
-				continue
-			}
-		*/
-
 		for _, meta := range buffSet.GetMetas() {
 			// Adjust cursor based on the type of edit.
 			switch sync {
 			case INSERT:
-				// meta.Mark.AdjustForInsertion(start, end)
 
 				// Skip if this buffer set is not linked to the file being edited.
 				if buffSet.EditBuffer != e.editBuffer {
@@ -499,7 +489,6 @@ func (e *Editorleaf) syncCursorAndBufferForEdit(sync syncType, start, end editbu
 				}
 				meta.RowsPos.AdjustForInsertion(start, end)
 			case DELETE:
-				// meta.Mark.AdjustForDeletion(start, end)
 
 				// Skip if this buffer set is not linked to the file being edited.
 				if buffSet.EditBuffer != e.editBuffer {
@@ -526,39 +515,8 @@ func (e *Editorleaf) syncCursorAndBufferForEdit(sync syncType, start, end editbu
 		// The cursors of the multicursor mode stay at the same text.
 		editor.adjustMultiCursors(sync, start, end)
 
-		// Adjust foundIndex that is results of search and replace
-		/*
-			foundIndexes := editor.meta.Search.GetFindIndexes()
-			for i := 0; i < len(foundIndexes); i++ {
-				// gelog.Info("fc1 %v", foundIndexes[i])
-				switch sync {
-				case INSERT:
-					foundIndexes[i].Start.AdjustForInsertion(start, end)
-					foundIndexes[i].Stop.AdjustForInsertion(start, end)
-				case DELETE:
-					foundIndexes[i].Start.AdjustForDeletion(start, end)
-					foundIndexes[i].Stop.AdjustForDeletion(start, end)
-				}
-				// gelog.Info("fc2 %v", foundIndexes[i])
-			}
-		*/
-
-		/* if editor == e {
-			return
-		} */
-
-		/* for _, mark := range *Marks {
-			switch sync {
-			case INSERT:
-				mark.AdjustForInsertion(start, end)
-			case DELETE:
-				mark.AdjustForDeletion(start, end)
-			}
-		} */
-
 		switch sync {
 		case INSERT:
-			// editor.meta.Mark.AdjustForInsertion(start, end)
 
 			if editor != e {
 				editor.meta.RowsPos.AdjustForInsertion(start, end)
@@ -568,7 +526,6 @@ func (e *Editorleaf) syncCursorAndBufferForEdit(sync syncType, start, end editbu
 				// other editors of the same file.
 			}
 		case DELETE:
-			// editor.meta.Mark.AdjustForDeletion(start, end)
 
 			if editor != e {
 				editor.meta.RowsPos.AdjustForDeletion(start, end)
@@ -610,19 +567,6 @@ func (e *Editorleaf) syncCursorAndBufferForEdit(sync syncType, start, end editbu
 		}
 		return out, changed
 	})
-	/* marks.Marks.Each(func(a marks.Mark) {
-		m, ok := a.(*mark.Mark)
-		if !ok {
-			return
-		}
-
-		switch sync {
-		case INSERT:
-			m.AdjustForInsertion(start, end)
-		case DELETE:
-			m.AdjustForDeletion(start, end)
-		}
-	}) */
 }
 
 // --------------------
@@ -631,32 +575,6 @@ func (e *Editorleaf) syncCursorAndBufferForEdit(sync syncType, start, end editbu
 
 func (e *Editorleaf) GetBuffers() *buffer.BufferSets {
 	return BufferSets
-}
-
-func (e *Editorleaf) GetBuffersFilterByCharacters(chars string) *buffer.BufferSets {
-	items := buffer.BufferSets{}
-	b := BufferSets
-	//gelog.Info("****** FilterByCharacters", "len", len(*m))
-	// BufferSets is in order of use, so the list shows the most recently used
-	// buffer first.
-	for i := 0; i < len(*b); i++ {
-		mk := (*b)[i]
-		text := mk.GetBase()
-		/* 		if text == "*minibuffer*" {
-		   			continue
-		   		}
-		*/
-		if chars != "" {
-			if utils.ContainsOrderedAllCharacters(text, chars) {
-				items = append(items, mk)
-			}
-		} else {
-			items = append(items, mk)
-		}
-	}
-	//gelog.Info("FilterByCharacters", "chars", chars, "items", items)
-	//gelog.Info("FilterByCharacters", "chars", chars, "items", items)
-	return &items
 }
 
 // Convert rune to displaying string on mode line
@@ -686,7 +604,7 @@ func (e *Editorleaf) RuneStatus(ch rune) string {
 		}
 
 	case ch < 32:
-		// ^A ～ ^Z
+		// ^A to ^Z
 		var b [2]byte
 		b[0] = '^'
 		b[1] = byte(ch + 64)
@@ -811,7 +729,7 @@ func (e *Editorleaf) fillInEditArea(
 		overflowStyle = style.Background(theme.ColorCursorLineColumnOverBackground)
 	}
 
-	// Recommended Column Width 桁 以内
+	// Fits within the recommended column width
 	if rect.X+rect.Width <= columnLimit {
 		rect.X = screenX
 		rect.Y = screenY
@@ -827,7 +745,7 @@ func (e *Editorleaf) fillInEditArea(
 		return
 	}
 
-	// Recommended Column Width 桁 をまたぐ
+	// Straddles the recommended column width
 	leftWidth := columnLimit - rect.X
 	rightWidth := rect.Width - leftWidth
 
@@ -846,8 +764,7 @@ func (e *Editorleaf) fillInEditArea(
 
 // Returns bool whether it is the rightmost view
 func (e *Editorleaf) rightmost() bool {
-	// return e.viewArea.X+e.viewArea.Width >= e.screen.Width
-	// line number を表示するため右端の境界線不要
+	// No right border is needed because line numbers are displayed
 	return true
 }
 
@@ -862,41 +779,9 @@ func (e *Editorleaf) drawRightBar() {
 	}
 }
 
-// requestRedraw asks the main loop to repaint. It is called from a
-// syntax.Worker's own goroutine (never the UI goroutine), so it cannot
-// call draw logic directly; instead it posts a tcell event, the same way
-// any real key or resize event would, which wakes ge/main.go's mainLoop
-// and triggers its normal startDraw().
-//
-// The posted event carries no data (EventInterrupt is treated by
-// ge/main.go's event() as a no-op event whose only job is to fall
-// through to startDraw()). PostEvent's error is intentionally ignored:
-// on a full queue or a screen already tearing down at shutdown, a
-// dropped redraw request just means the next real event's draw shows the
-// up-to-date highlighting instead of this one.
-/* func requestRedraw() {
-	// _ = screen.Get().PostEvent(tcell.NewEventInterrupt(nil))
-	// overlay.OverlayManager().Draw()
-	// _ = screen.Get().PostEvent(tcell.NewEventInterrupt(nil))
-
-	// screen.Get().Show()
-	// main.draw() bool
-
-	// EventQ() から返されるチャネルに直接イベントを送信する
-	screen.Get().EventQ() <- &tcell.EventResize{}
-}
-*/
-
 // Draw the screen based on Editor.currentRowIndex, logical row position logicalCY, and cursor position Editor.Cy
 func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	e.frame = e.newDrawFrame()
-
-	// 不整合が無いかチェック
-	/*
-		if e.bsArray.Editor() != e {
-			panic("e.bsArray.Editor() != e")
-		}
-	*/
 
 	if e.mode == ModeEditor {
 		// A space on each side of the number: the cells of the gutter marks
@@ -926,8 +811,6 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 		if canceled {
 			return true
 		}
-		/* } else {
-		gelog.Debug("not call compute") */
 	}
 	Lcx, Lcy, err := e.bsArray.CursorPositionOnScreenLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex)
 	if err != nil {
@@ -935,8 +818,7 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 		e.meta.ClampRowsPos(e.editBuffer)
 		_, Cy = e.meta.ScreenPos.Col, e.meta.ScreenPos.Row // ...
 	}
-	// 更新前の meta.Cursor を保存しておいて 進める必要がある。
-	// gecore.Echo.AddText(fmt.Sprintf("(Lcy,Lcx:%d,%d)", Lcy, Lcx))
+	// The previous meta.Cursor needs to be saved before advancing.
 
 	totalLogicalRowIfInHeight := 0
 	totalRowAboveCursor := -1
@@ -971,16 +853,14 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	}
 
 	if isAll {
-		// 1行目よりも上に隙間ができないように補正
+		// Adjust so that no gap appears above the first row
 		Cy = totalRowAboveCursor
 		e.meta.StartDrawRowIndex = 0
 		e.meta.StartDrawLogicalIndex = 0
 	} else {
 		// cursor is below verticalThreshold
-		// gecore.Echo.AddText(fmt.Sprintf("(totalRowAboveCursor:%d, Height:%d, Threshold:%d)", totalRowAboveCursor, Height, e.verticalThreshold))
 		if Cy >= Height-e.verticalThreshold {
 			Cy = Height - e.verticalThreshold - 1
-			// gecore.Echo.AddText(fmt.Sprintf("(Cy:%d)", Cy))
 		}
 
 		// cursor is above verticalThreshold
@@ -993,7 +873,6 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 		}
 
 	}
-	// gecore.Echo.AddText(fmt.Sprintf("(Cy,Cx:%d,%d)", Cy, Cx))
 
 	// The logical row of the cursor is drawn with a background color.
 	if e.mode == ModeEditor {
@@ -1005,7 +884,6 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	// Cursor row
 	rowIndex := e.meta.RowsPos.RowIndex
 	y := Cy - Lcy
-	// gecore.Echo.AddText(fmt.Sprintf("(rowIndex:%d, y:%d)", rowIndex, y))
 	if e.bsArray.NeedsCompute(rowIndex) {
 		_, canceled := e.drawLineWithCompute(ctx, y, rowIndex, Lcy, true)
 		if canceled {
@@ -1107,69 +985,11 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 		e.meta.ModelineCx += e.bsArray.Boundary(e.meta.RowsPos.RowIndex, i).LogicalRowWidth
 	}
 	e.drawModeline()
-	// e.screen.Echo(fmt.Sprintf("line: %d:%d-%d", e.StartDrawRowIndex, e.StartDrawLogicalIndex, e.EndDrawRowIndex))
 
 	return false
 }
 
-// isCursorInRange checks if the cursor position (row, col) is within the range
-// defined by the top-left (row1, col1) and bottom-right (row2, col2) corners.
-// It returns:
-//
-//	-1 if the cursor is before the range,
-//	 1 if the cursor is after the range,
-//	 0 if the cursor is within the range.
-/* func isCursorInRange(row, col, row1, col1, row2, col2 int) int {
-	// Handle cases where the range is reversed (either vertically or horizontally)
-	if row1 > row2 {
-		row1, row2 = row2, row1
-		col1, col2 = col2, col1
-	} else if row1 == row2 && col1 > col2 {
-		col1, col2 = col2, col1
-	}
-
-	// If the row is outside the range, return false
-	if row < row1 {
-		return -1
-	}
-	if row > row2 {
-		return 1
-	}
-
-	// If the range is within a single row (row1 == row2)
-	if row1 == row2 {
-		if col < col1 {
-			return -1
-		}
-		if col >= col2 {
-			return 1
-		}
-		return 0
-	}
-
-	// If the cursor is on the starting row (row == row1), check the column range
-	if row == row1 {
-		if col < col1 {
-			return -1
-		}
-		return 0
-	}
-
-	// If the cursor is on the ending row (row == row2), check the column range
-	if row == row2 {
-		if col >= col2 {
-			return 1
-		}
-		return 0
-	}
-
-	// If the cursor is on a row between the starting and ending rows,
-	// it is always within the range
-	return 0
-}
-*/
-
-// 10進数で何桁か
+// digitsScreenWidth returns the number of decimal digits in n, with a minimum of minLineNumberCount for non-zero n.
 func digitsScreenWidth(n int) int {
 	const minLineNumberCount = 4
 
@@ -1191,8 +1011,8 @@ func digitsScreenWidth(n int) int {
 	return count
 }
 
-// indent and bullet
-// return indentWidth, utils.RuneWidth(r) + 1, false
+// detectHangingIndent returns the display width of the indent of rowIndex,
+// and the width of the bullet that follows it (true when there is one).
 func (e *Editorleaf) detectHangingIndent(rowIndex int) (int, int, bool) {
 	indentWidth := 0
 
@@ -1208,7 +1028,7 @@ func (e *Editorleaf) detectHangingIndent(rowIndex int) (int, int, bool) {
 			return 0, 0, false
 		}
 
-		// switch 文への変更不可
+		// Do not convert this into a switch statement
 		width := 0
 		if r == '\t' {
 			width = utils.TabWidth(totalCellWidthForTab, e.editBuffer.GetTabWidth())
@@ -1333,7 +1153,6 @@ func (e *Editorleaf) drawLineWithCompute(
 
 	var finder spanFinder
 
-	// 右端から 折り返し候補を探す探索マージン
 	const rightEdgeWrapMargin = 8 // Search margin from the right edge for wrap candidates.
 
 	contentWidth := e.editArea.Width - e.lineNumberWidth
@@ -1375,7 +1194,7 @@ func (e *Editorleaf) drawLineWithCompute(
 	totalCellWidthForTab := 0 // for compute tab stop
 
 	bo := []Boundary{}
-	startLogicalRowByteIndex := 0 // 論理行の開始 byte index
+	startLogicalRowByteIndex := 0 // Byte index where the logical row starts
 
 	runeWidth := make([]layoutCell, rowBytes)
 
@@ -1403,15 +1222,9 @@ func (e *Editorleaf) drawLineWithCompute(
 		stamp = e.highlightStampOf(rowIndex)
 	}
 
-	/* ctx := e.parentLeafType.CancelManager().Get("draw")
-	if ctx == nil {
-		return -1, true
-	} */
-
 	checked := 0
 	for bytePosOfRow := 0; bytePosOfRow < rowBytes; {
 		if checked++; checked%drawCancelCheckInterval == 1 && ctx.Err() != nil {
-			gelog.Debug("Cancel drawLineWithCompute")
 			e.bsArray.ClearRow(rowIndex)
 			return -1, true // canceled
 		}
@@ -1477,7 +1290,7 @@ func (e *Editorleaf) drawLineWithCompute(
 			}
 		}
 
-		// 論理行末には必ず記号が追加される: -, LF, EOF
+		// A marker is always appended at the end of a logical row: -, LF, EOF
 		if sx+currentCell.Width >= contentWidth {
 			if isLastCh {
 				// rune is LF or EOF
@@ -1493,27 +1306,18 @@ func (e *Editorleaf) drawLineWithCompute(
 				if isDraw {
 					st := e.columnOverStyle(sx, sy, currentCell.Width, currentCell.Style)
 					e.setCellInEditArea(sx, sy, st, currentCell.Ch, currentCell.Width)
-					/*
-						e.fillInEditArea(screen.Rect{ // 実行されていない、もしくは意味ない？
-							X:      sx + currentCell.Width,
-							Y:      sy,
-							Width:  contentWidth - (sx + currentCell.Width),
-							Height: 1,
-						}, '*', theme.ColorDefault)
-					*/
 				}
 			} else if breakpoint.IsEmpty() {
 				if locale.Is(currentCell, locale.PROHIBITED) {
-					// gelog.Debug("折り返した直後が禁則文字だった場合の処理")
-					// 折り返した直後が禁則文字だった場合の処理
-					// currentCell は次の論理行頭だが、禁則文字だった場合
+					// Handle the case where the character right after the wrap is a prohibited (kinsoku) character:
+					// currentCell would start the next logical row, but it is a prohibited character
 					bo = append(bo, Boundary{
 						StartLogicalRowByteIndex: startLogicalRowByteIndex,
-						StopLogicalRowByteIndex:  bytePosOfRow - prevCell.Size, // 直前の文字の前
+						StopLogicalRowByteIndex:  bytePosOfRow - prevCell.Size, // before the previous character
 						LogicalRowWidth:          sx - prevCell.Width,
 						TotalCellWidth:           totalCellWidthForTab - prevCell.Width,
 					})
-					startLogicalRowByteIndex = bytePosOfRow - prevCell.Size // 次の論理行開始位置 byte index
+					startLogicalRowByteIndex = bytePosOfRow - prevCell.Size // byte index where the next logical row starts
 					if isDraw {
 						s := theme.ColorMarkContinue
 						s = e.columnOverStyle(sx-prevCell.Width, sy, currentCell.Width, s)
@@ -1540,8 +1344,7 @@ func (e *Editorleaf) drawLineWithCompute(
 							e.setCellInEditArea(sx+1, sy, s, prevCell.Ch+64, 1) // ★
 						}
 					} else {
-						// gelog.Debug("折り返した後の情報で再設定")
-						// 折り返した後の情報で再設定
+						// Reset using the information after wrapping
 						// prevCell.Style is the text style: the overflow background
 						// of where it was drawn before is not in it.
 						s := prevCell.Style
@@ -1549,18 +1352,13 @@ func (e *Editorleaf) drawLineWithCompute(
 							prevCell.Ch, prevRef, prevCell.Size, prevCell.Width, prevCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
-							/*
-								if isNoSpanStyle && e.isColumnOver(sx, sy, currentCell.Width) {
-									s = s.Background(theme.ColorColumnLimitOverflowBackground)
-								}
-							*/
 							e.setCellInEditArea(sx, sy, s, prevCell.Ch, prevCell.Width) // ★
 						}
 					}
 					sx += prevCell.Width
 					s = currentCell.Style                           // ★★
 					if locale.Is(currentCell, locale.CONTROLCODE) { // ★★
-						// これを確認する必要があるか？
+						// Does this need to be checked?
 						cacheCellInfo(&runeWidth, bytePosOfRow,
 							currentCell.Ch, currentRef, 1, 1, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
@@ -1570,20 +1368,15 @@ func (e *Editorleaf) drawLineWithCompute(
 							e.setCellInEditArea(sx+1, sy, s, currentCell.Ch+64, 1)
 						}
 					} else {
-						// これを確認する必要があるか？
+						// Does this need to be checked?
 						cacheCellInfo(&runeWidth, bytePosOfRow,
 							currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
-							/*
-								if isNoSpanStyle && e.isColumnOver(sx, sy, currentCell.Width) {
-									s = s.Background(theme.ColorColumnLimitOverflowBackground)
-								}
-							*/
 							e.setCellInEditArea(sx, sy, s, currentCell.Ch, currentCell.Width) // ★★
 						}
 					}
-					// End of 折り返した直後が禁則文字だった場合の処理
+					// End of handling a prohibited character right after the wrap
 				} else {
 					bo = append(bo, Boundary{
 						StartLogicalRowByteIndex: startLogicalRowByteIndex,
@@ -1596,14 +1389,6 @@ func (e *Editorleaf) drawLineWithCompute(
 						s := theme.ColorMarkContinue
 						s = e.columnOverStyle(sx, sy, currentCell.Width, s)
 						e.setCellInEditArea(sx, sy, s, theme.MarkContinue, 1)
-						/*
-							e.fillInEditArea(screen.Rect{ // 実行されていない、もしくは意味ない？
-								X:      sx + 1,
-								Y:      sy,
-								Width:  contentWidth - (sx + 1),
-								Height: 1,
-							}, '@', theme.ColorDefault)
-						*/
 					}
 					sy++
 					sx = 0 + hangingIndentWidth
@@ -1638,7 +1423,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					s := theme.ColorMarkContinue
 					s = e.columnOverStyle(sx, sy, currentCell.Width, s)
 					e.setCellInEditArea(sx, sy, s, theme.MarkContinue, 1)
-					e.fillInEditArea(screen.Rect{X: sx + 1, Y: sy, // 必要
+					e.fillInEditArea(screen.Rect{X: sx + 1, Y: sy, // required
 						Width: contentWidth - (sx + 1), Height: 1},
 						0, theme.ColorDefault)
 				}
@@ -1657,7 +1442,7 @@ func (e *Editorleaf) drawLineWithCompute(
 
 				// Fill Hanging Indent Width
 				if isDraw && wrapped && hangingIndentWidth > 0 {
-					e.fillInEditArea(screen.Rect{X: 0, Y: sy, // 必要
+					e.fillInEditArea(screen.Rect{X: 0, Y: sy, // required
 						Width:  hangingIndentWidth,
 						Height: 1},
 						0, theme.ColorDefault)
@@ -1687,7 +1472,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					TotalCellWidth:           totalCellWidthForTab + currentCell.Width, // ★★
 				})
 				if isDraw {
-					e.fillInEditArea(screen.Rect{ // ★★ ここで,ほぼ全ての行のコンテンツ以降を塗りつぶしている
+					e.fillInEditArea(screen.Rect{ // ★★ This fills the area after the content of almost every row
 						X:      sx + currentCell.Width,
 						Y:      sy,
 						Width:  contentWidth - (sx + currentCell.Width),
@@ -1712,8 +1497,6 @@ func (e *Editorleaf) drawLineWithCompute(
 		prevPrevCell = prevCell // ★★
 		prevCell = currentCell  // ★★
 		prevRef = currentRef
-
-		// prevCellCh2 = currentCellCh2 // ★ ControlCode の 2文字目の rune
 
 		sx += currentCell.Width
 		totalCellWidthForTab += currentCell.Width
@@ -1763,15 +1546,6 @@ func (e *Editorleaf) drawLine(
 	ctx context.Context,
 	startScreenY, rowIndex, cursorLogicalCY int,
 ) (int, bool) {
-	// このコメントブロックは、
-	// drawLineWithCompute が正しく動作しているか調べるときに使用する
-	/*
-		return e.drawLineWithCompute(
-			startScreenY, rowIndex, cursorLogicalCY,
-			true,
-		)
-	*/
-
 	if e.bsArray.rows[rowIndex].Embed != nil {
 		return e.drawEmbedRow(startScreenY, rowIndex, cursorLogicalCY)
 	}
@@ -1814,17 +1588,12 @@ func (e *Editorleaf) drawLine(
 	drawnFrom := e.bsArray.rows[rowIndex].Boundaries[startLogicalRowIndex].StartLogicalRowByteIndex
 	drawnTo := drawnFrom
 
-	/* ctx := e.parentLeafType.CancelManager().Get("draw")
-	if ctx == nil {
-		return -1, true
-	} */
-
-	// 最新の FindHighlightSpan 情報を runeWidthCache に保存する。
-	// (cursor line / mark / 行末空白の背景は描画時に付与)
-	// EOF / TAB / NEWLINE / CONTROLCODE は特殊文字なのでハイライト対象外
-	// (layoutCell.isHighlightTarget)。
-	// finder は描画を始める位置から二分探索するので、画面外にスクロールされた
-	// 論理行を空回しする必要はない。
+	// Store the latest FindHighlightSpan information in runeWidthCache.
+	// (The cursor line / mark / trailing whitespace backgrounds are applied when drawing.)
+	// EOF / TAB / NEWLINE / CONTROLCODE are special characters and are not highlighted
+	// (layoutCell.isHighlightTarget).
+	// The finder binary-searches from the position where drawing starts, so there is
+	// no need to step through logical rows that have been scrolled off screen.
 	var finder spanFinder
 	updateHighlight := func(bytePos int) {
 		span, isOnCursor := e.FindHighlightSpan(
@@ -1851,17 +1620,15 @@ func (e *Editorleaf) drawLine(
 		for bytePosOfRow := bo.StartLogicalRowByteIndex; bytePosOfRow < bo.StopLogicalRowByteIndex; {
 
 			if checked++; checked%drawCancelCheckInterval == 1 && ctx.Err() != nil {
-				gelog.Debug("Cancel drawLine")
 				return -1, true
 			}
 
 			// Highlight Style
-			// isNoSpanStyle := true
 			if useLatestHighlight && runeWidthCache[bytePosOfRow].isHighlightTarget() {
 				updateHighlight(bytePosOfRow)
 			}
 
-			cell := runeWidthCache[bytePosOfRow].cell() // 更新後の値を読む
+			cell := runeWidthCache[bytePosOfRow].cell() // Read the updated value
 			style := cell.Style
 
 			// Beyond the recommended column width a default background
@@ -1983,7 +1750,7 @@ func (e *Editorleaf) drawLineNumber(rowIndex, startScreenY, cursorLineY int, h i
 	if startScreenY >= 0 && startScreenY < e.editArea.Height {
 		style := theme.ColorLineNumber
 
-		// n行単位で色を変更
+		// Alternate the color every n rows
 		pageIndex := rowIndex / e.frame.pageLineCount
 		if pageIndex%2 != 0 {
 			style = theme.ColorLineNumberOnEvenPage

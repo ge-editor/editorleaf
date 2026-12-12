@@ -17,21 +17,6 @@ import (
 	"github.com/ge-editor/utils"
 )
 
-// Create editorleaf.Editor.Buffers from
-// Files (command line arguments)
-// Always one will be created
-//
-// # Create bufferSet and append to Buffers from path string array
-//
-// From paths (command line argument)
-// create editorleaf.Editor.Buffers
-// Create one bufferSet, even if there is none.
-/*
-func NewBufferSets(paths []string) (bss *BufferSets, errs error) {
-	return NewBufferSetsFromStdin(paths, "", nil)
-}
-*/
-
 // NewBufferSetsFromStdin is NewBufferSets with one more buffer, named
 // stdinName and holding stdin, placed first (so it is the one shown at start
 // up). The buffer is not backed by a file. stdinName == "" means no stdin
@@ -240,29 +225,6 @@ func (bss *BufferSets) GetFileAndMeta(filePath string) (*editbuffer.EditBuffer, 
 	return buffSet.EditBuffer, meta, result, err
 }
 
-/* func (bss *BufferSets) GetFileAndMeta(filePath string) (*editbuffer.EditBuffer, *Meta, editbuffer.Result, error) {
-	result := editbuffer.ResultNone
-
-	for _, buffSet := range *bss {
-		if utils.IsSameFile(filePath, buffSet.GetPath()) {
-			return buffSet.EditBuffer, buffSet.PopMeta(), result, nil
-		}
-	}
-
-	var err error
-	buffSet := newBufferSet(filePath)
-	if err = buffSet.Load(); err != nil {
-		if err = buffSet.New(); err != nil {
-			return buffSet.EditBuffer, buffSet.PopMeta(), result, err
-		}
-		result = editbuffer.ResultNewFile
-	} else {
-		result = editbuffer.ResultLoadedFile
-	}
-	bss.Append(buffSet)
-	return buffSet.EditBuffer, buffSet.PopMeta(), result, err
-} */
-
 // ClampRowsPos adjusts RowsPos so that it points inside the current rows.
 // RowIndex is limited to the last row, and ColIndex to the end of that row
 // and moved back to the start of a UTF-8 character.
@@ -306,17 +268,6 @@ func (bss *BufferSets) Append(buffSet *bufferSet) {
 	notifyAppend(buffSet.EditBuffer)
 }
 
-/*
-func (bss *BufferSets) Remove(filePath string) {
-	for i, buffSet := range *bss {
-		if utils.SameFile(filePath, buffSet.GetPath()) {
-			*bss = append((*bss)[:i], (*bss)[i+1:]...)
-			return
-		}
-	}
-}
-*/
-
 // Remove bufferSet match *editbuffer.File in BufferSets.
 // Return removed index of bufferSet in BufferSets.
 // Return -1 if not match.
@@ -336,14 +287,6 @@ func (bss *BufferSets) RemoveByBufferFile(ff *editbuffer.EditBuffer) int {
 	*bss = slices.Delete(*bss, i, i+1)
 	return i
 }
-
-/* func (bss *BufferSets) RemoveByBufferIndex(index int) int {
-	if index >= 0 && index < len(*bss) {
-		syntax.Release((*bss)[index].EditBuffer)
-	}
-	*bss = slices.Delete(*bss, index, index+1)
-	return index
-} */
 
 // Check if the specified *editbuffer.File exists in BufferSets
 // If found, return its index

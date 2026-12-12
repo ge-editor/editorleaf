@@ -25,7 +25,7 @@ func (s SearchResult) GetSpan() *highlight.Span {
 // ----------------------
 
 type SearchResults struct {
-	// Results []SearchResult // highlight に Store する為、ここには定義しない
+	// Results []SearchResult // not defined here because results are stored in highlight
 	Index              int
 	CurrentSearchIndex int
 

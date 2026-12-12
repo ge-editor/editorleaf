@@ -59,9 +59,6 @@ func (li *LineIndex) Reset(rs Rows_) {
 	li.size = off
 }
 
-// NumRows returns the number of rows.
-func (li *LineIndex) NumRows() int { return len(li.starts) }
-
 // Size returns the byte length of the joined text.
 func (li *LineIndex) Size() int { return li.size }
 
@@ -78,10 +75,6 @@ func (li *LineIndex) Point(off int) Point {
 	}
 	return Point{Row: row, Column: off - li.starts[row]}
 }
-
-/* func (li *LineIndex) clone() *LineIndex {
-	return &LineIndex{starts: slices.Clone(li.starts), size: li.size}
-} */
 
 // rowLen returns the byte length of row (without the newline).
 func (li *LineIndex) rowLen(row int) int {

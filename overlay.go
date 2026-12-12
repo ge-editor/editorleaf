@@ -59,7 +59,7 @@ func (e *Editorleaf) cursorLineStyle(x, y, chWidth int, style tcell.Style) tcell
 // markHighlightKey is the state the spans of highlight.LayerMark were built
 // from.
 type markHighlightKey struct {
-	version uint64 // marks.Marks.Version()
+	version uint64
 	path    string // the file of the buffer
 	valid   bool
 }

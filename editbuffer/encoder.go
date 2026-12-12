@@ -6,9 +6,3 @@ type Encoder interface {
 	Decoder(*[]byte) (string, error) // Load file
 	IsDecodedMessage(error) bool
 }
-
-/*
-func SetEncoder(e *Encoder) {
-	encorder = e
-}
-*/

@@ -50,9 +50,9 @@ type Span struct {
 // (unlike e.g. search, which keeps Matches [][]string alongside its spans).
 func (s *Span) GetSpan() *Span { return s }
 
-// 例えば
-// SpanTemplate interface を実装した Search struct の場合は
-// 独自に Matches [][]string 等を持つ
+// SpanTemplate is implemented by types that carry a Span plus their own data.
+// For example, a Search struct implementing SpanTemplate may hold its own
+// Matches [][]string and so on.
 type SpanTemplate interface {
 	GetSpan() *Span
 }

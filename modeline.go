@@ -26,7 +26,7 @@ func (e *Editorleaf) modelineWorkspaceName() string {
 			wsName += "." + tr.Name
 		}
 	}
-	return wsName + "] "
+	return wsName + "]"
 }
 
 func (e *Editorleaf) drawModeline() {
@@ -44,8 +44,8 @@ func (e *Editorleaf) drawModeline() {
 		}
 		sw := utils.WidthOnScreen([]byte(s))
 		if sw > w {
-			// 描画領域を超える文字列は切り詰める。
-			// DrawString 自体も w を上限として描画する。
+			// Truncate strings that exceed the drawing area.
+			// DrawString itself also draws at most w cells.
 			e.screen.DrawString(x, y, w, s, style)
 			x += w
 			w = 0
@@ -60,14 +60,10 @@ func (e *Editorleaf) drawModeline() {
 	wsName := e.modelineWorkspaceName()
 	style := theme.ColorModelineInactive
 	if e.active {
-		style = theme.ColorModeLineActive1
+		style = theme.ColorModeLineActive
 	}
 	draw(wsName, style)
 
-	style = theme.ColorModelineInactive
-	if e.active {
-		style = theme.ColorModeLineActive2
-	}
 	// Read-only / Modified / File path
 	// The file was deleted on disk (editbuffer.RefreshDeleted).
 	draw(" ", style)
@@ -89,10 +85,6 @@ func (e *Editorleaf) drawModeline() {
 	s = fmt.Sprintf(" L%d%% (%d,%d)",
 		percent,
 		e.meta.RowsPos.RowIndex+1, e.meta.ModelineCx)
-	style = theme.ColorModelineInactive
-	if e.active {
-		style = theme.ColorModeLineActive2
-	}
 	draw(s, style)
 
 	// Encoding / Newline / Language
@@ -100,27 +92,14 @@ func (e *Editorleaf) drawModeline() {
 		e.editBuffer.GetEncoding(),
 		e.editBuffer.GetNewLine().String(),
 		(*e.editBuffer.GetLangMode()).Name())
-	style = theme.ColorModelineInactive
-	if e.active {
-		style = theme.ColorModeLineActive2
-	}
 	draw(s, style)
 
 	// Character code
 	ch, str := e.CharInfoOnCursor()
 	s = fmt.Sprintf(" ('%s', %d, 0x%02X)", str, ch, ch)
-	/* 	style = theme.ColorModelineInactive
-	   	if e.active {
-	   		style = theme.ColorModelineInactive
-	   	}
-	*/
 	draw(s, style)
 
 	// Fill the remaining area
-	style = theme.ColorModelineInactive
-	if e.active {
-		style = theme.ColorModeLineActive2
-	}
 	if w > 0 {
 		e.screen.DrawString(x, y, w, strings.Repeat(" ", w), style)
 	}

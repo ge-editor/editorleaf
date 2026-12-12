@@ -1,7 +1,8 @@
 package highlight
 
-// Highlights は SpanTemplate をコピーして保持する。
-// SpanTemplate にポインタを渡した場合、元の struct とデータを共有する。
+// HighlightsLayer holds one Highlights per priority.
+// Highlights keeps a copy of each SpanTemplate. If a pointer is passed as the
+// SpanTemplate, the data is shared with the original struct.
 type HighlightsLayer []*Highlights
 
 // NewHighlightsLayer returns a layer with a slot for every priority already
@@ -32,12 +33,12 @@ func (h *HighlightsLayer) Highlights(priorityIndex int) *Highlights {
 	return (*h)[priorityIndex]
 }
 
-// Peek は Highlights と違い、priorityIndex のスロットを自動生成しない。
-// まだ存在しなければ nil を返す。FindHighlightSpan のように
-// 「このレイヤーに priorityIndex のデータがあるか」を副作用なしに
-// 確認したい参照側で使う。Highlights() は書き込み側 (AppendSpan 前の
-// 確保、Clear) 用で、呼ぶだけでスロットが生えてしまうため nil
-// チェックの代わりには使えない。
+// Peek, unlike Highlights, does not create the slot for priorityIndex.
+// It returns nil if the slot does not exist yet. Use it on the read side,
+// such as FindHighlightSpan, to check without side effects whether this
+// layer has data for priorityIndex. Highlights() is for the write side
+// (allocating before AppendSpan, Clear); calling it creates the slot, so it
+// cannot be used in place of a nil check.
 func (h *HighlightsLayer) Peek(priorityIndex int) *Highlights {
 	if priorityIndex < 0 || priorityIndex >= len(*h) {
 		return nil
@@ -88,18 +89,6 @@ func (h *HighlightsLayer) SpanLength(priority int) int {
 	return (*h)[priority].SpansLength()
 }
 
-/* func (h *HighlightsLayer) AppendSpan(
-	priority int,
-	span *SpanTemplate,
-) {
-	for len(*h) <= priority {
-		*h = append(*h, &Highlights{})
-	}
-
-	(*h)[priority].Spans = append((*h)[priority].Spans, span)
-}
-*/
-
 func (h *HighlightsLayer) SetSpan(
 	priority int,
 	index int,
@@ -107,33 +96,3 @@ func (h *HighlightsLayer) SetSpan(
 ) {
 	h.Highlights(priority).SetSpan(index, span)
 }
-
-/*
-func (h *HighlightsLayer) Clear(
-	priority int,
-) {
-	(*h)[priority].Spans = (*h)[priority].Spans[:0]
-}
-*/
-
-/*
-func (h *HighlightsLayer) Set(
-	priority int,
-	highlight *Highlights,
-) {
-	for len(*h) <= priority {
-		*h = append(*h, &Highlights{})
-	}
-
-	(*h)[priority] = highlight
-}
-*/
-
-/*
-func (h *HighlightsLayer) Get(priority int) *Highlights {
-	if len(*h) <= priority {
-		return nil
-	}
-	return (*h)[priority]
-}
-*/

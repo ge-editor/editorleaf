@@ -56,9 +56,9 @@ func (f *fakeEngine) MisspelledCode(text []byte) []Range {
 }
 
 func (f *fakeEngine) Suggest(word string, n int) []string { return []string{"the"} }
-func (f *fakeEngine) Add(word string) error { f.added = append(f.added, word); return nil }
-func (f *fakeEngine) Ignore(word string) { f.ignored = append(f.ignored, word) }
-func (f *fakeEngine) Close() { f.closed = true }
+func (f *fakeEngine) Add(word string) error               { f.added = append(f.added, word); return nil }
+func (f *fakeEngine) Ignore(word string)                  { f.ignored = append(f.ignored, word) }
+func (f *fakeEngine) Close()                              { f.closed = true }
 
 // harness plays the UI goroutine: the functions that Dispatch gets are run by
 // pump on the test goroutine.

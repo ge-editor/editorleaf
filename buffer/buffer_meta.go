@@ -72,7 +72,7 @@ type Meta struct {
 	//PrevLogicalCY       int                  // When the logical number of lines increases
 
 	ModelineCx int // Number of columns to display in the modeline
-	// Mark       *mark.Mark // ※ 参照型
+	// Mark       *mark.Mark // NOTE: reference type
 
 	StartDrawRowIndex     int
 	StartDrawLogicalIndex int
@@ -132,7 +132,7 @@ func (m *Meta) DeepCopy() *Meta {
 		return nil
 	}
 
-	nm := *m // 構造体の値コピー（ここが重要）
+	nm := *m // Copy the struct by value (this is the important part)
 	nm.Folds = append([]FoldMark(nil), m.Folds...)
 	nm.RestoredFolds = append([]FoldMark(nil), m.RestoredFolds...)
 	if m.EmbedViews != nil {
@@ -141,23 +141,6 @@ func (m *Meta) DeepCopy() *Meta {
 			nm.EmbedViews[k] = v
 		}
 	}
-
-	// --- ポインタフィールドだけ個別処理 ---
-	/* if m.Mark != nil {
-		markCopy := *m.Mark
-		nm.Mark = &markCopy
-	} else {
-		nm.Mark = nil
-	} */
-
-	/*
-		if m.Search != nil {
-			searchCopy := *m.Search
-			nm.Search = &searchCopy
-		} else {
-			nm.Search = nil
-		}
-	*/
 
 	return &nm
 }

@@ -48,10 +48,6 @@ func (m *MinibufferManagerStruct) Close() {
 		return
 	}
 	m.Cancel()
-	/* 	m.session.Editor.Active(false)
-	   	m.session = nil
-	   	m.active = false
-	*/
 	overlay.OverlayManager().Layout(screen.Get().Rect)
 }
 
@@ -74,16 +70,12 @@ func (m *MinibufferManagerStruct) clearUsage() {
 func (m *MinibufferManagerStruct) Cancel() {
 	m.clearUsage()
 	m.session.deactivate()
-	/* var leafEditor tree.Leaf
-	leafEditor = m.session.Editor
-	m.session.Editor.Kill(&leafEditor, false)
-	*/
 	m.session = nil
 	m.active = false
 }
 
 func (m *MinibufferManagerStruct) Priority() int {
-	return 32 // 適当
+	return 32 // arbitrary
 }
 
 func (m *MinibufferManagerStruct) Active(b bool) {
@@ -169,18 +161,6 @@ func (m *MinibufferManagerStruct) SetFieldHidden(i int, hidden bool) {
 	}
 }
 
-func (m *MinibufferManagerStruct) SetPrompt(prompt string) {
-	m.session.Prompt = prompt
-	m.session.PromptWidth = utils.WidthOnScreen([]byte(prompt))
-
-	/* 	editorRect := overlayRect
-	   	editorRect.X += m.session.PromptWidth
-	   	editorRect.Width -= m.session.PromptWidth
-	   	editorRect.Height = height
-	   	m.session.Editor.Resize(editorRect)
-	*/
-}
-
 func (m *MinibufferManagerStruct) SetString(content string) {
 	m.SetBytes([]byte(content))
 }
@@ -228,12 +208,11 @@ func (m *MinibufferManagerStruct) Resize(overlayRect screen.Rect) {
 }
 
 // return Remaining height
-// overlayRect.Height: この値のみ画面の高さ
+// overlayRect.Height: only this value is the screen height
 func (m *MinibufferManagerStruct) MinibufferResize(overlayRect screen.Rect) int {
 	if m.session.Fields != nil {
 		return m.formResize(overlayRect)
 	}
-	// gelog.Info("overlayRect", "height", overlayRect.Height)
 
 	maxHeight := int(float32(overlayRect.Height) * 0.2)
 	if maxHeight < 5 {
@@ -243,7 +222,6 @@ func (m *MinibufferManagerStruct) MinibufferResize(overlayRect screen.Rect) int 
 	if height > maxHeight {
 		height = maxHeight
 	}
-	// gelog.Info("maxHeight", maxHeight)
 
 	editorRect := overlayRect
 	editorRect.X += m.session.PromptWidth
@@ -386,10 +364,6 @@ func (m *MinibufferManagerStruct) Draw(ctx context.Context) bool {
 	screen.Get().DrawLabel(m.overlayRect, &screen.LabelParams{Style: theme.ColorDefault}, m.session.Prompt)
 	m.session.Editor.Draw(ctx)
 	return false
-}
-
-func (m *MinibufferManagerStruct) UniversalCancel() {
-	m.Close()
 }
 
 // TextChanged tells the session that the text of its field was changed by

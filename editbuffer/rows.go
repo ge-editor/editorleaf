@@ -72,15 +72,6 @@ func trimNewline(b []byte) []byte {
 	return b
 }
 
-// SetRow sets the content of a specific line by index
-func (rs *Rows_) SetRow(rowIndex int, row []byte) bool {
-	if rowIndex < 0 || rowIndex >= len(*rs) {
-		return false
-	}
-	(*rs)[rowIndex] = row
-	return true
-}
-
 func (rs Rows_) BytesArray() [][]byte {
 	b := make([][]byte, len(rs))
 	for i, r := range rs {

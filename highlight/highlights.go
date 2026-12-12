@@ -118,48 +118,8 @@ func spanAt(spans []*SpanTemplate, index int) *Span {
 	return &Span{}
 }
 
-/*
-func (h *Highlights) First() {
-	h.Index = 0
-}
-
-func (h *Highlights) Current() *Span {
-	return (*h.Spans[h.Index]).GetSpan()
-}
-
-func (h *Highlights) Next() bool {
-	if h.Index+1 >= len(h.Spans) {
-		return false
-	}
-	h.Index++
-	return true
-}
-*/
-
-// return SpanIndex
-/* func (h *Highlights) MatcheFirstRegenSpanIndex(
-	pos editbuffer.RowsPos,
-	startSpansIndex int,
-) int {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	for i := max(startSpansIndex, 0); i < len(h.Spans); i++ {
-		if h.Spans[i] == nil || *h.Spans[i] == nil {
-			continue // placeholder from SetSpan
-		}
-		if PosInSpan(pos, spanAt(h.Spans, i)) {
-			return i
-		}
-		if posBefore(pos, s.Start) {
-			return -1
-		} // span は昇順なので以降はヒットしない
-	}
-
-	// return len(h.Spans)
-	return -1 // not found
-} */
-
+// MatcheFirstRegenSpanIndex returns the index of the first span from
+// startSpansIndex that contains pos, or -1 when there is none.
 func (h *Highlights) MatcheFirstRegenSpanIndex(
 	pos editbuffer.RowsPos,
 	startSpansIndex int,

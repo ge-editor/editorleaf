@@ -65,8 +65,7 @@ func (qg *quitGuard) WillExit() {
 }
 
 func (qg *quitGuard) Draw() bool {
-	// これは不要、呼び出すと echo line が消える
-	// qg.MinibufferManager.Draw(screen.Get().Screen)
+	// Do not call MinibufferManager.Draw (it would clear the echo line)
 	return false
 }
 
@@ -139,7 +138,6 @@ func (qg *quitGuard) askNext() {
 
 	mbSession := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
 		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-			// gelog.Info("bindkey")
 			switch ev.Str() {
 			case "y", "Y":
 				// The file may have been changed while the question was

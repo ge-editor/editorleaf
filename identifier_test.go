@@ -14,8 +14,8 @@ func TestIdentifierAt(t *testing.T) {
 		{"call(foo_bar)", 6, "foo_bar"},
 		{"user.Name()", 5, "Name"}, // not the receiver
 		{"変数名 := 1", len("変"), "変数名"},
-		{"a b", 1, "a"},  // right behind it, before a space
-		{"a  b", 2, ""},  // between two spaces
+		{"a b", 1, "a"},   // right behind it, before a space
+		{"a  b", 2, ""},   // between two spaces
 		{"a +  b", 3, ""}, // on an operator, after a space
 		{"", 0, ""},
 		{"abc", 9, ""},

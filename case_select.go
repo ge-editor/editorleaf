@@ -54,9 +54,6 @@ type caseSelection struct {
 	pushed bool
 }
 
-// IsCaseSelect reports whether the case-select mode is on in this editor.
-func (e *Editorleaf) IsCaseSelect() bool { return e.caseSel.active }
-
 // BeginCaseSelect starts the mode: it makes the range, shows it and puts it
 // into the kill buffer. fromMark is [Alt+F4]: the range is the text between
 // the last mark and the cursor if there is a mark and the distance is at most

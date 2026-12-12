@@ -81,10 +81,10 @@ type OutlineProvider interface {
 // types. Positions are byte offsets / (row, byte column) in a text where
 // rows are joined with a single '\n', matching editbuffer.LineIndex.
 type Edit struct {
-	StartByte, OldEndByte, NewEndByte    int
-	StartRow, StartCol                   int
-	OldEndRow, OldEndCol                 int
-	NewEndRow, NewEndCol                 int
+	StartByte, OldEndByte, NewEndByte int
+	StartRow, StartCol                int
+	OldEndRow, OldEndCol              int
+	NewEndRow, NewEndCol              int
 }
 
 // Factory creates one Parser instance. A Worker calls it once, when a

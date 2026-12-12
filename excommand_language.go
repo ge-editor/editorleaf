@@ -43,22 +43,21 @@ func (e *Editorleaf) languageCommand() *Command {
 // input ("language go") as one element, while other callers may pass only the
 // arguments; both forms are accepted.
 func languageArg(cmd *Command, args []string) string {
-	// return commandText(args, append([]string{cmd.CommandName}, cmd.CommandAliases...)...)
 	return commandText(args, cmd.CommandName)
 }
 
-// LanguageNames returns the names of the registered lang.Modes, in
-// registration order, that contain all characters of input in order
-// (case-insensitive, like the buffer list filter). An empty input matches all.
+// LanguageNames returns the names of the registered lang.Modes that match
+// input (utils.MatchRank, case-insensitive), the better matches first and in
+// registration order among the same rank. An empty input matches all.
 func LanguageNames(input string) []string {
 	input = strings.TrimSpace(input)
-	names := []string{}
+	all := []string{}
 	for _, m := range lang.Modes.GetModes() {
-		if input == "" || utils.ContainsOrderedAllCharacters(m.Name(), input) {
-			names = append(names, m.Name())
-		}
+		all = append(all, m.Name())
 	}
-	return names
+	// The better matches first (utils.MatchRank): "ts" lists typescript and
+	// tsx, not every name with a t and an s in it.
+	return utils.FilterRanked(all, input, 0)
 }
 
 // SetLanguage sets the lang.Mode of this editor's buffer by name. The name

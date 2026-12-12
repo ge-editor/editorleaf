@@ -84,11 +84,6 @@ func NewSession(
 	}
 }
 
-func (s *Session) SetPrompt(prompt string) {
-	s.Prompt = prompt
-	s.PromptWidth = utils.WidthOnScreen([]byte(prompt))
-}
-
 // NewFormSession makes a session with a header line and one field per label.
 // bind is called once per field to map the keys of that field's editor.
 func NewFormSession(

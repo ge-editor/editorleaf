@@ -8,7 +8,6 @@ import (
 type Case int
 
 const (
-	// CaseUnknown Case = iota
 	CaseSnake Case = iota
 	CaseScreamingSnake
 	CaseKebab

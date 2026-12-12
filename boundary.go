@@ -70,7 +70,7 @@ func (b *Boundary) IsEmpty() bool {
 type highlightStamp struct {
 	version uint64
 	row     int
-	cursor  editbuffer.RowsPos // カーソル行以外は {-1,-1}
+	cursor  editbuffer.RowsPos // {-1,-1} except on the cursor row
 	valid   bool
 }
 
@@ -126,11 +126,6 @@ func NewBoundariesArray(editor *Editorleaf) BoundariesArray {
 	}
 }
 
-/* func (b *BoundariesArray) Editor() *Editorleaf {
-	return b.editor
-}
-*/
-
 // Len returns the number of rows currently stored.
 func (b *BoundariesArray) Len() int {
 	return len(b.rows)
@@ -160,14 +155,13 @@ func (b *BoundariesArray) Set(
 func (b *BoundariesArray) BoundariesLen(rowIndex int) int {
 	b.ensureLayoutComputed(rowIndex)
 
-	// 範囲外アクセス
+	// Out-of-range access
 	if rowIndex >= len(b.rows) {
-		// 呼び出し元情報 + 指定インデックス + 実際の配列長を一緒に出力
+		// Report the caller, the requested index and the actual slice length together
 		err := fmt.Errorf("[INVALID INDEX] Called from %s | rowIndex:%d, rowsLen:%d", gelog.CallerInfo(2), rowIndex, len(b.rows))
 		gelog.Error(err.Error())
 		gecore.Echo.AddText(err.Error())
 		panic(err)
-		// return 0 // 適切なエラー処理または初期値を返す
 	}
 
 	return len(b.rows[rowIndex].Boundaries)
@@ -240,16 +234,6 @@ func (b *BoundariesArray) ClearAll() {
 	b.rows = b.rows[:0]
 }
 
-// ClearFrom clears all cached layout information from rowIndex onward.
-func (b *BoundariesArray) ClearFrom(rowIndex int) {
-	if rowIndex < 0 || rowIndex >= len(b.rows) {
-		return
-	}
-
-	clear(b.rows[rowIndex:]) // see ClearAll
-	b.rows = b.rows[:rowIndex]
-}
-
 // Clear clears the cached layout information for the specified row.
 func (b *BoundariesArray) ClearRow(rowIndex int) {
 	if len(b.rows) <= rowIndex {
@@ -263,17 +247,6 @@ func (b *BoundariesArray) ClearRow(rowIndex int) {
 
 // NeedsCompute reports whether layout information for rowIndex
 // needs to be recomputed.
-/* func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
-	if b == nil {
-		return true
-	}
-	if rowIndex < 0 || rowIndex >= len(b.rows) {
-		return true
-	}
-
-	return b.rows[rowIndex].Boundaries == nil
-} */
-
 func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
 	if b == nil || rowIndex < 0 || rowIndex >= len(b.rows) {
 		return true
@@ -292,8 +265,6 @@ func (b *BoundariesArray) NeedsCompute(rowIndex int) bool {
 		panic(s)
 	}
 
-	// これは、Rows バッファ初期状態における判定に有効です。
-	// 内容が比較されるわけではないので注意
 	// This check is useful for validating the initial state of the Rows buffer.
 	// It does not compare the actual row contents.
 	// RuneWidthCache always includes one extra entry for LF or EOF.
@@ -317,19 +288,6 @@ func (b *BoundariesArray) laidOutLen(rowIndex int) int {
 	return len(b.rows[rowIndex].Boundaries)
 }
 
-/* func (b *BoundariesArray) Invalidate(rowIndex int) {
-	if b == nil {
-		return
-	}
-	if rowIndex < 0 || rowIndex >= len(b.rows) {
-		return
-	}
-
-	b.rows[rowIndex].Boundaries = nil
-	b.rows[rowIndex].RuneWidthCache = nil
-}
-*/
-
 // ensureLayoutComputed ensures layout data for rowIndex is computed.
 func (b *BoundariesArray) ensureLayoutComputed(rowIndex int) {
 	if b.NeedsCompute(rowIndex) {
@@ -351,14 +309,14 @@ func (b *BoundariesArray) GetIndexOfLastLogicalRow(rowIndex int) int {
 func (b *BoundariesArray) CursorPositionOnScreenLogicalRow(rowIndex, colIndex int) (lx, ly int, err error) {
 	b.ensureLayoutComputed(rowIndex)
 
-	// 範囲外アクセス
+	// Out-of-range access
 	if b == nil ||
 		rowIndex < 0 ||
 		rowIndex >= len(b.rows) ||
 		colIndex < 0 ||
 		colIndex >= len(b.rows[rowIndex].RuneWidthCache) {
 
-		// 指定インデックス + 実際の配列長
+		// Requested index + actual slice lengths
 		err = fmt.Errorf("[INVALID INDEX] Target: [rowIndex:%d, colIndex:%d] | Actual limits: [rowsLen:%d, cacheLen:%d]", rowIndex, colIndex, len(b.rows), len(b.rows[rowIndex].RuneWidthCache))
 		return
 	}
@@ -391,13 +349,6 @@ func (b *BoundariesArray) IsEndOfLogicalRow(rowIndex, colIndex int) bool {
 	b.ensureLayoutComputed(rowIndex)
 
 	logicalRowIndex := b.GetIndexOfLogicalRow(rowIndex, colIndex)
-
-	/*
-		lastLogicalRowIndex := b.GetIndexOfLastLogicalRow(rowIndex)
-		if logicalRowIndex == lastLogicalRowIndex {
-			return false
-		}
-	*/
 
 	bo := b.Boundary(rowIndex, logicalRowIndex)
 	cell := b.rows[rowIndex].RuneWidthCache[colIndex]

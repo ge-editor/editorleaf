@@ -25,13 +25,13 @@ type LeafType struct {
 }
 
 // Return *editorleaf.Editor as tree.Leaf *interface
-// Editor が生成されたタイミングで keymap を作成してバインドする
+// The keymap is created and bound when the Editor is created.
 func (l *LeafType) NewLeaf() tree.Leaf {
 	editor := newEditorLeaf()
 	editor.parentLeafType = l
 	editor.screen = screen.Get()
 
-	// Editor が生成されたタイミングで keymap を作成してバインド
+	// Create and bind the keymap when the Editor is created
 	km := keychord.NewRootNode()
 	if l.bindKeymap != nil {
 		l.bindKeymap(km, editor)
@@ -49,7 +49,7 @@ func (l *LeafType) NewSiblingLeaf(direction string, leaf tree.Leaf) tree.Leaf {
 	newEditor.parentLeafType = l
 	newEditor.screen = screen.Get()
 
-	// Editor が生成されたタイミングで keymap を作成してバインド
+	// Create and bind the keymap when the Editor is created
 	km := keychord.NewRootNode()
 	if l.bindKeymap != nil {
 		l.bindKeymap(km, newEditor)
@@ -105,7 +105,7 @@ func (l *LeafType) DispatchLeafRequest(destination, behavior string, flag tree.O
 			editor, ok := leaf.(*Editorleaf)
 			if ok {
 				e = editor
-				return false // 打ちきり
+				return false // stop iterating
 			}
 			return true
 		})

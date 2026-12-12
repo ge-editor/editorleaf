@@ -63,13 +63,13 @@ func TestMarkdownScopeSkipsCodeBlocks(t *testing.T) {
 func TestMarkdownScopeMasksInlineCodeAndLinks(t *testing.T) {
 	s, _ := ScopeFor("markdown")
 	for in, want := range map[string]string{
-		"plain text": "plain text",
-		"call `teh()` now": "call         now",
-		"an `unclosed tick": "an `unclosed tick",
-		"see [docs](http://x.y/z)": "see [docs]              ",
+		"plain text":                "plain text",
+		"call `teh()` now":          "call         now",
+		"an `unclosed tick":         "an `unclosed tick",
+		"see [docs](http://x.y/z)":  "see [docs]              ",
 		"![alt](img/teh.png) after": "![alt]              after",
-		"a <b>bold</b> <http://x>": "a    bold               ",
-		"日本語 `コード` 日本語": "日本語             日本語",
+		"a <b>bold</b> <http://x>":  "a    bold               ",
+		"日本語 `コード` 日本語":             "日本語             日本語",
 	} {
 		got := string(s.Mask(0, []byte(in)))
 		if len(got) != len(in) {

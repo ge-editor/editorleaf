@@ -135,18 +135,6 @@ func dispatchUI(fn func()) {
 	postSyntaxUpdateWake()
 }
 
-/* func postSyntaxUpdateWake() {
-	// EventQ is closed by Fini. A worker finishing as the app shuts down
-	// must not panic while trying to schedule its final UI update.
-	defer func() { _ = recover() }()
-	select {
-	// case screen.Get().EventQ() <- tcell.NewEventInterrupt("ge-syntax-update"):
-	// Redraw on resize event
-	case screen.Get().EventQ() <- tcell.NewEventResize(screen.Get().Size()):
-	default:
-	}
-} */
-
 // syntaxWakePending is set while a wake-up of the event loop for the queued
 // updates is in the queue: one is enough, however many updates come
 // (a language server sends many notifications at once). The loop clears it

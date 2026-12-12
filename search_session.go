@@ -52,10 +52,6 @@ func (e *Editorleaf) searchDoc() *search.Doc {
 	return search.NewDoc(b)
 }
 
-func (e *Editorleaf) SearchHistory() []string {
-	return e.meta.Search.History.Items
-}
-
 // BeginSearch starts a new search mode: the next SearchText makes a new
 // generation of results, which overlaps the earlier ones. Call it when the
 // mode starts (after asking whether to clear, see ClearSearch).
@@ -85,11 +81,6 @@ func (e *Editorleaf) ResumeSearch(o search.Options) bool {
 	}
 	sr.SessionGen = gen.ID
 	return true
-}
-
-// HasSearchResults reports whether any generation of results stays.
-func (e *Editorleaf) HasSearchResults() bool {
-	return e.meta.Search.Gens.Len() > 0
 }
 
 // ClearSearch removes all search results.

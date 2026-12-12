@@ -22,10 +22,10 @@ func (r Row_) Bytes() []byte {
 // colIndex:
 // 0 1 2 3
 // ^ ^ ^ ^
-// | | | └─ 行末
-// | | └─── c の前
-// | └───── b の前
-// └─────── a の前
+// | | | └─ end of row
+// | | └─── before c
+// | └───── before b
+// └─────── before a
 
 // IsColIndexAtRowEnd reports whether colIndex is at the end of the row.
 // colIndex is a byte offset; len(r) is the row-end position.
@@ -33,16 +33,7 @@ func (r Row_) IsColIndexAtRowEnd(colIndex int) bool {
 	return colIndex == len(r)
 }
 
-// CopyBytes returns a copy of the specified byte range.
-func (r Row_) CopyBytes(col1, col2 int) []byte {
-	if col1 < 0 || col2 < col1 || col2 > len(r) {
-		return nil
-	}
-
-	return slices.Clone(r[col1:col2])
-}
-
-// CopyBytes returns a copy of the specified byte range.
+// Copy returns a copy of the specified byte range.
 func (r Row_) Copy(col1, col2 int) Row_ {
 	if col1 < 0 || col2 < col1 || col2 > len(r) {
 		return nil

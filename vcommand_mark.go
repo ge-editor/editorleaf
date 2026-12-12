@@ -194,7 +194,7 @@ func (e *Editorleaf) FilterMarksWith(chars string, m *pathscope.Matcher, textOf 
 		// filter): the caller may collect what it needs for the display.
 		text := textOf(mk)
 		if chars != "" {
-			if utils.ContainsOrderedAllCharacters(text, chars) {
+			if utils.MatchRank(text, chars) >= 0 {
 				items = append(items, mk)
 			}
 		} else {
@@ -214,8 +214,9 @@ func (e *Editorleaf) FilterByCharacters(chars string) []*mark.Mark {
 
 ////////////////////////////
 
-// マーク位置が編集中のファイルの場合にはマーク位置に移動
-// 現在編集中のウインドウ内にマークファイルを開きマーク位置に移動する。
+// OpenMarkPositionInCurrentBuffer moves to the mark position if the mark is in
+// the file being edited. Otherwise it opens the mark's file in the current
+// window and moves to the mark position.
 func (e *Editorleaf) OpenMarkPositionInCurrentBuffer(mk *mark.Mark) error {
 	if utils.IsSameFile(e.GetPath(), mk.FilePath) {
 		// Set mark to Editor.mark if same the file

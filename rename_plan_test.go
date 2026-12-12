@@ -162,4 +162,3 @@ func TestCursorAfterFormat(t *testing.T) {
 		t.Errorf("edit below: got %v, want 3:3", got)
 	}
 }
-

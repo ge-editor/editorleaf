@@ -238,7 +238,6 @@ func (eb *EditBuffer) RemoveRegion(start, end RowsPos) Rows_ {
 // It shadows the promoted rows.Rows.SetRows.
 func (eb *EditBuffer) SetRows(newRows Rows_) {
 	eb.rows.setRows(newRows)
-	// eb.emit(Change{Kind: ChangeReset})
 	eb.emit(Change{Kind: ChangeReset, Text: eb.rows.CloneRows()})
 }
 
@@ -246,7 +245,6 @@ func (eb *EditBuffer) SetRows(newRows Rows_) {
 // ChangeReset. It shadows the promoted rows.Rows.SetBytesArray.
 func (eb *EditBuffer) SetBytesArray(source [][]byte) {
 	eb.rows.setBytesArray(source)
-	// eb.emit(Change{Kind: ChangeReset})
 	eb.emit(Change{Kind: ChangeReset, Text: eb.rows.CloneRows()})
 }
 

@@ -10,8 +10,6 @@ import (
 )
 
 func newMinibuffer() *Editorleaf {
-	// gelog.Debug("newMinibuffer")
-
 	eb := editbuffer.NewFile("*minibuffer*")
 	eb.New()
 	e := &Editorleaf{
@@ -20,7 +18,6 @@ func newMinibuffer() *Editorleaf {
 		meta:       buffer.NewMinibufferMeta(),
 		mode:       ModeEditor,
 		locale:     locale.New(),
-
 	}
 	e.bsArray = NewBoundariesArray(e)
 	e.InitTreesitter()

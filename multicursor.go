@@ -58,9 +58,6 @@ type multiCursorUndo struct {
 	cursors int
 }
 
-// IsMultiCursor reports whether the multicursor mode is on in this editor.
-func (e *Editorleaf) IsMultiCursor() bool { return e.multi.active }
-
 // IsMultiCursorFinished reports whether the definition of the cursors is
 // finished (only the multicursors are shown).
 func (e *Editorleaf) IsMultiCursorFinished() bool { return e.multi.active && e.multi.finished }

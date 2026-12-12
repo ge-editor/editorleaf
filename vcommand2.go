@@ -53,9 +53,6 @@ func (e *Editorleaf) adjustFormattedCursorPosition() {
 
 	row := rows.Row(e.meta.RowsPos.RowIndex)
 	i := e.meta.RowsPos.ColIndex
-	/* if i >= row.Length() {
-		i = row.Length() - 1
-	} */
 	if i > row.Length() {
 		i = row.Length()
 	}
@@ -185,7 +182,6 @@ func (e *Editorleaf) saveFileNow() {
 			}
 			line := (*ed.editBuffer.Rows())[ed.meta.RowsPos.RowIndex]
 			colLength := len(line)
-			// if ed.meta.RowsPos.ColIndex >= colLength {
 			if ed.meta.RowsPos.ColIndex > colLength {
 				// cursor on newline or EOF
 				ed.meta.RowsPos.ColIndex = colLength - 1
@@ -242,13 +238,9 @@ func (e *Editorleaf) MoveCursorForward() {
 	} else {
 		ch, size, ok := lines.Row(e.meta.RowsPos.RowIndex).DecodeRune(e.meta.RowsPos.ColIndex)
 		if !ok {
-			gelog.Error("error")
-			panic("err")
+			panic(fmt.Sprintf("MoveCursorForward: cannot decode the rune at %d:%d", e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex))
 		}
 		w := e.locale.RuneWidth(ch)
-		if !ok {
-			gelog.Error("error")
-		}
 		if e.bsArray.IsEndOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex) {
 			y++
 			x = 0
@@ -295,15 +287,11 @@ func (e *Editorleaf) MoveCursorBackward() {
 		before := e.bsArray.GetIndexOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex)
 		ch, _, colIndex, ok := e.editBuffer.Rows().Row(e.meta.RowsPos.RowIndex).DecodePrevRune(e.meta.RowsPos.ColIndex)
 		if !ok {
-			panic("2")
+			panic(fmt.Sprintf("MoveCursorBackward: cannot decode the rune before %d:%d", e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex))
 		}
 		w := e.locale.RuneWidth(ch)
 		e.meta.RowsPos.ColIndex = colIndex
 		after := e.bsArray.GetIndexOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex)
-		if !ok {
-			panic("3")
-		}
-		// gelog.Debug("logical row", "before", before, "after", after)
 		if after < before {
 			y--
 			x = e.bsArray.Boundary(e.meta.RowsPos.RowIndex, after).LogicalRowWidth - w
@@ -477,7 +465,6 @@ func (e *Editorleaf) MoveCursorNextLine() {
 	}
 	col := e.verticalColumn()
 	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
-	// gelog.Debug("x", x, "y", y)
 
 	indexOfLogicalRow := 0
 
@@ -496,11 +483,8 @@ func (e *Editorleaf) MoveCursorNextLine() {
 	}
 
 	e.meta.RowsPos.ColIndex, x = e.getColumnIndexClosestToCursorXPosition(e.meta.RowsPos.RowIndex, indexOfLogicalRow, col)
-	// e.meta.RowsPos.ColIndex, x = 0, 0
-	// e.meta.RowsPos.ColIndex = 0
 
 	e.moveCursor(x, y+1)
-	// gelog.Debug("x", x, "y", y)
 }
 
 // Move cursor to the previous row.
@@ -884,7 +868,7 @@ func (e *Editorleaf) InsertTab() {
 	increaseY := after - before
 	e.meta.ScreenPos.Row += increaseY
 
-	// e.meta.PrevCx を更新できていない
+	// TODO: e.meta.PrevCx is not updated
 }
 
 func (e *Editorleaf) DeleteRuneBackward() {
@@ -963,7 +947,7 @@ func (e *Editorleaf) Autoindent() {
 	for i := 0; i < line.Length(); {
 		ch, size, ok := line.DecodeRune(i)
 		if !ok {
-			panic("Autoindent")
+			panic(fmt.Sprintf("Autoindent: cannot decode the rune at %d:%d", e.meta.RowsPos.RowIndex, i))
 		}
 		if ch == ' ' || ch == '\t' {
 			indent = append(indent, utils.RuneToBytes(ch)...)
@@ -1016,9 +1000,6 @@ func (e *Editorleaf) BackwardKillLine() {
 // Kill line:
 // If not at the EOL, remove contents of the current line from the cursor to the end.
 // Otherwise behave like 'delete'.
-// 行を削除します:
-// EOL でない場合は、カーソルから末尾までの現在の行の内容を削除します。
-// それ以外の場合は、「delete」のように動作します。
 func (e *Editorleaf) KillLine() {
 	lines := e.editBuffer.Rows()
 	line := lines.Row(e.meta.RowsPos.RowIndex)
@@ -1117,7 +1098,6 @@ func (e *Editorleaf) CopyRegion() {
 }
 
 // Delete start to stop bytes and push the bytes to undo-stack and kill-buffer
-// 開始から終了までのバイトを削除し、そのバイトを undo スタックと kill バッファにプッシュする
 func (e *Editorleaf) killRegion(start, stop editbuffer.RowsPos) {
 	removed := e.deleteRegion(start, stop)
 	if removed == nil {
@@ -1139,10 +1119,9 @@ func (e *Editorleaf) deleteRegion(start, stop editbuffer.RowsPos) editbuffer.Row
 
 	e.syncCursorAndBufferForEdit(DELETE, start, stop)
 	e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
-		// 2026-10-03 Crash 修正
-		Class: editbuffer.DELETE_BACKWARD, // Redo も直す
-		// Before: start,
-		// After:  stop,
+		// Recorded backward (Before = stop, After = start): Undo and Redo
+		// rely on this order (see cursorAfterDelete).
+		Class:  editbuffer.DELETE_BACKWARD,
 		Before: stop,
 		After:  start,
 		Data:   removed,
@@ -1165,8 +1144,6 @@ func (e *Editorleaf) KillRegion() {
 		gecore.Echo.AddText("Mark and cursor position are the same, so there is no region")
 		return
 	}
-
-	gelog.Debug("KillRegion", "mark", fmt.Sprintf("%d:%d", mark.RowsPos.RowIndex, mark.RowsPos.ColIndex), "current", fmt.Sprintf("%d:%d", e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex))
 
 	if mark.RowIndex == e.meta.RowsPos.RowIndex {
 		if mark.ColIndex > e.meta.RowsPos.ColIndex {
@@ -1224,7 +1201,6 @@ func (e *Editorleaf) undoStep() {
 
 		switch a.Class {
 		case editbuffer.INSERT:
-			gelog.Debug("Undo INSERT", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
 
 			e.editBuffer.RemoveRegion(a.Before, a.After)
 			e.syncCursorAndBufferForEdit(
@@ -1235,7 +1211,6 @@ func (e *Editorleaf) undoStep() {
 			e.meta.RowsPos = a.Before
 
 		case editbuffer.DELETE:
-			gelog.Debug("Undo DELETE", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
 
 			// treesitter
 			e.editBuffer.InsertRegion(
@@ -1258,8 +1233,7 @@ func (e *Editorleaf) undoStep() {
 			e.meta.RowsPos = a.Before
 
 		case editbuffer.DELETE_BACKWARD:
-			gelog.Debug("Undo DELETE_BACKWARD", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
-			// insertRows は内部でカーソル移動・sync を行うので使わない
+			// Do not use insertRows: it moves the cursor and syncs internally
 			e.editBuffer.InsertRegion(
 				a.After.RowIndex,
 				a.After.ColIndex,
@@ -1268,8 +1242,8 @@ func (e *Editorleaf) undoStep() {
 
 			e.syncCursorAndBufferForEdit(INSERT, a.After, a.Before)
 
-			// バックスペース前のカーソル位置(= 削除範囲の末尾)に戻す。
-			// sync で調整された後に明示的に設定する。
+			// Restore the cursor position before the backspace (= the end of the deleted range).
+			// Set it explicitly after sync has adjusted it.
 			e.meta.RowsPos = a.Before
 
 		default:
@@ -1308,7 +1282,6 @@ func (e *Editorleaf) redoStep() {
 	for _, a := range actions {
 		switch a.Class {
 		case editbuffer.INSERT:
-			gelog.Debug("Redo INSERT", "a", a.Data.JoinString([]byte{'\n'}))
 			e.meta.RowsPos = a.Before
 
 			// insertRows does all of it: the text and
@@ -1319,15 +1292,13 @@ func (e *Editorleaf) redoStep() {
 			e.meta.RowsPos = a.After
 
 		case editbuffer.DELETE_BACKWARD:
-			gelog.Debug("Redo DELETE_BACKWARD", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
 			e.meta.RowsPos = a.Before
 			e.editBuffer.RemoveRegion(a.After, a.Before)
 			e.syncCursorAndBufferForEdit(DELETE, a.After, a.Before)
 
-			e.meta.RowsPos = a.After // a.Before ではない
+			e.meta.RowsPos = a.After // not a.Before
 
 		case editbuffer.DELETE:
-			gelog.Debug("Redo DELETE", "after", fmt.Sprintf("%d:%d", a.After.RowIndex, a.After.ColIndex), "before", fmt.Sprintf("%d:%d", a.Before.RowIndex, a.Before.ColIndex), "data", a.Data.JoinString([]byte{'\n'}))
 
 			cursor := e.cursorAfterDelete(a)
 
@@ -1350,7 +1321,8 @@ func (e *Editorleaf) redoStep() {
 	}
 }
 
-// 2026-10-03 Crash 修正
+// cursorAfterDelete returns the position at the end of the text that the
+// delete action a removed: a.Before moved over a.Data.
 func (e *Editorleaf) cursorAfterDelete(a *editbuffer.EditAction) editbuffer.RowsPos {
 	cursor := a.Before
 
@@ -1364,7 +1336,7 @@ func (e *Editorleaf) cursorAfterDelete(a *editbuffer.EditAction) editbuffer.Rows
 		cursor.ColIndex += len(last)
 	} else {
 		cursor.RowIndex += len(a.Data) - 1
-		cursor.ColIndex = len(last) // ← 複数行のときは Before.ColIndex を足してはいけない
+		cursor.ColIndex = len(last) // ← do not add Before.ColIndex for multiple rows
 	}
 	return cursor
 }
@@ -1384,7 +1356,6 @@ func (e *Editorleaf) SetRowsPos(c editbuffer.RowsPos) {
 }
 
 func (e *Editorleaf) SetRows(r editbuffer.Rows_) {
-	gelog.Debug("SetRows", "r", r)
 	e.editBuffer.SetRows(r)
 	e.bsArray.editor = e
 	// SetRows emits ChangeReset: every pane of the buffer drops its
@@ -1395,8 +1366,8 @@ func (e *Editorleaf) RowsLength() int {
 	return e.editBuffer.Rows().Length()
 }
 
-// 編集中のテキストの []byte を返す
-// editorleaf.editbuffer.Bytes() のラッパー
+// GetBytes returns the text being edited as []byte.
+// It is a wrapper for editorleaf.editbuffer.Bytes().
 func (e *Editorleaf) GetBytes() ([]byte, []int, error) {
 	return e.editBuffer.Bytes()
 }
@@ -1433,12 +1404,9 @@ func SplitRows(data []byte) (editbuffer.Rows_, error) {
 	for {
 		line, _, err := editbuffer.ReadLine(reader)
 
-		// If only a newline, the size is zero.
-		// if len(line) > 0 {
 		b := make([]byte, len(line), len(line)+16)
 		copy(b, line)
 		rows = append(rows, b)
-		// }
 
 		if err == io.EOF {
 			break
@@ -1483,8 +1451,6 @@ func (e *Editorleaf) insertRows(data editbuffer.Rows_, kind editbuffer.EditKind)
 	} else {
 		e.meta.RowsPos.ColIndex = increase
 	}
-	// 正確に更新するには論理行の計算が必要
-	// e.meta.Cy += data.Length() - 1
 
 	if kind != noUndo {
 		e.editBuffer.UndoAction.PushAction(&editbuffer.EditAction{
@@ -1497,12 +1463,6 @@ func (e *Editorleaf) insertRows(data editbuffer.Rows_, kind editbuffer.EditKind)
 	}
 	e.syncCursorAndBufferForEdit(INSERT, beforeCursor, e.meta.RowsPos)
 	e.rememberColumn() // typing moves the cursor horizontally too
-
-	// コメントアウトされた部分は、将来的に必要な場合に対応
-	// -1 insert
-	// とか定義する必要があるかもしれない
-	// e.meta.PrevCx = -1
-	// e.dirtyFlag = true
 }
 
 func (e *Editorleaf) insertBytesArray(data [][]byte, kind editbuffer.EditKind) {
@@ -1513,7 +1473,7 @@ func (e *Editorleaf) insertBytesArray(data [][]byte, kind editbuffer.EditKind) {
 	e.insertRows(r, kind)
 }
 
-// insertBytes は、バイトスライスを現在のカーソル位置に挿入し、カーソルを前進させます。
+// insertBytes inserts the byte slice at the current cursor position and advances the cursor.
 func (e *Editorleaf) insertBytes(data []byte, kind editbuffer.EditKind) {
 	rs, err := SplitRows(data)
 	if err != nil {

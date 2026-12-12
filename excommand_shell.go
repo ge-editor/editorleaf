@@ -25,11 +25,9 @@ import (
 func commandText(args []string, name string) string {
 	text := strings.TrimSpace(strings.Join(args, " "))
 	first, rest, _ := strings.Cut(text, " ")
-	//for _, n := range name {
 	if strings.EqualFold(first, name) {
 		return strings.TrimSpace(rest)
 	}
-	//}
 	return text
 }
 
@@ -132,8 +130,6 @@ PS1='ge-shell \w> '
 			return nil, noop, err
 		}
 		return exec.CommandContext(ctx, shellPath, "--rcfile", f.Name(), "-i"), cleanup, nil
-	// case "zsh":
-	// 	return exec.CommandContext(ctx, shellPath, "-f", "-i"), noop, nil
 	case "zsh":
 		dir, err := os.MkdirTemp("", "ge-zdotdir-*")
 		if err != nil {
@@ -141,7 +137,7 @@ PS1='ge-shell \w> '
 		}
 		cleanup := func() { os.RemoveAll(dir) }
 
-		// 元の ZDOTDIR (未設定なら $HOME) を指す。
+		// Points to the original ZDOTDIR ($HOME if unset).
 		const zshenv = `_ge_zd="${GE_ORIG_ZDOTDIR:-$HOME}"
 [[ -f "$_ge_zd/.zshenv" ]] && source "$_ge_zd/.zshenv"
 unset _ge_zd
@@ -172,9 +168,6 @@ precmd_functions+=(__ge_prompt)
 			"ZDOTDIR="+dir,
 		)
 		return cmd, cleanup, nil
-	// case "fish":
-	// 	return exec.CommandContext(ctx, shellPath, "--no-config", "-i", "-C",
-	// 		"function fish_prompt; printf 'ge-shell %s> ' (prompt_pwd); end"), noop, nil
 	case "fish":
 		const initCmd = `set -g fish_prompt_pwd_dir_length 0
 function fish_prompt

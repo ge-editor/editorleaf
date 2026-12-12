@@ -115,16 +115,9 @@ func (eb *EditBuffer) init() {
 
 	dir := ""
 	dir, eb.base = filepath.Split(eb.path)
-	// eb.dispPath = filepath.Join(filepath.Base(eb.path[:len(eb.path)-len(eb.base)]), eb.base)
 	eb.SetDispPath()
 
 	dir = utils.LastPartOfPath(dir)
-	/* wd, err := os.Getwd()
-	if err == nil {
-		if utils.IsSameFile(wd, dir) {
-			eb.dispPath = filepath.Join(dir, eb.dispPath)
-		}
-	} */
 
 	eb.ext = filepath.Ext(eb.path)
 }
@@ -138,12 +131,6 @@ func NewEditBuffer(r *Rows_) *EditBuffer {
 func (eb *EditBuffer) Rows() *Rows_ {
 	return eb.rows
 }
-
-/* func (eb *EditBuffer) ChangePath(path string) {
-	eb.rawPath = path
-	eb.init()
-}
-*/
 
 // New file
 func (eb *EditBuffer) New() error {
@@ -202,12 +189,9 @@ func (eb *EditBuffer) loadText(r io.Reader) error {
 			countCR++
 		}
 
-		// If only a newline, the size is zero.
-		// if len(line) > 0 {
 		b := make([]byte, len(line), len(line)+16)
 		copy(b, line)
 		eb.rows.AddRow(b)
-		// }
 
 		if err == io.EOF {
 			finalRowNewlineType = newlineType
@@ -220,15 +204,7 @@ func (eb *EditBuffer) loadText(r io.Reader) error {
 
 	if eb.rows.Length() == 0 || finalRowNewlineType != NewlineTypeNone {
 		eb.rows.AddRow([]byte{})
-	} /*  else {
-		linesIndex := eb.RowsLength() - 1
-		lineIndex := eb.Rows().Row(linesIndex).Length()
-		if ch, _, _ := eb.Rows().Row(linesIndex).DecodeRune(lineIndex - 1); ch == '\n' {
-			eb.Rows().Add([]byte{define.EOF})
-		} else {
-			eb.Rows().Row(linesIndex).Add([]byte{define.EOF})
-		}
-	} */
+	}
 
 	kinds := 0
 	for _, c := range []int{countLF, countCRLF, countCR} {
@@ -243,36 +219,16 @@ func (eb *EditBuffer) loadText(r io.Reader) error {
 	// Set newline type
 	eb.NewlineType = []NewlineType{NewlineTypeLF, NewlineTypeCRLF, NewlineTypeCR}[utils.MaxValueIndex([]int{countLF, countCRLF, countCR})]
 
-	// dump
-	/*
-		lines := ff.bows
-		for i := 0; i < lines.Length(); i++ {
-			s, _ := lines.String(i)
-			//panic(s)
-			// gelog.Info("%d %s", i, s)
-		}
-	*/
-	// m.rows.Dump()
 	return nil
 }
 
-// 1byte ずつ処理、効率が悪い
+// ReadLine reads one byte at a time, which is inefficient.
 func ReadLine(r *bufio.Reader) ([]byte, NewlineType, error) {
 	var line []byte
 
 	for {
 		b, err := r.ReadByte()
 		if err != nil {
-			// If only a newline, the size is zero.
-			/*
-				if err == io.EOF {
-					// EOF immediately after the last byte means that the
-					// final line has no newline.
-					if len(line) > 0 {
-						return line, NewlineTypeNone, nil
-					}
-				}
-			*/
 			return line, NewlineTypeNone, err
 		}
 
@@ -367,7 +323,7 @@ func (eb *EditBuffer) Save() (Result, error) {
 		return result, err
 	}
 
-	// permission は後回し
+	// TODO: preserve the original file permissions
 	if err := os.WriteFile(eb.path, sourceBytes, 0644); err != nil {
 		return result, err
 	}
@@ -385,14 +341,6 @@ func (eb *EditBuffer) Backup() error {
 	if !utils.ExistsFile(eb.path) {
 		return fmt.Errorf("(No file that need to be backup)")
 	}
-
-	/* for i := 1; i < 1_000_000; i++ {
-		backup := fmt.Sprintf("%s.~%d~", eb.path, i)
-		if !utils.ExistsFile(backup) {
-			return utils.CopyFile(eb.path, backup)
-		}
-	}
-	return fmt.Errorf("Too many backups") */
 
 	nowStr := time.Now().Format("20060102_150405")
 	for i := 1; i < 1000; i++ {
@@ -417,8 +365,6 @@ func (eb *EditBuffer) SetPath(path string) {
 	eb.path = path
 	eb.base = filepath.Base(path)
 	eb.ext = filepath.Ext(path)
-	// eb.dispPath = eb.base
-	// eb.dispPath = filepath.Join(filepath.Base(eb.path[:len(eb.path)-len(eb.base)]), eb.base)
 	eb.SetDispPath()
 	// The state recorded for the old path means nothing for the new one (an
 	// existing file was already confirmed to be overwritten by Save as).
@@ -448,10 +394,6 @@ func (eb *EditBuffer) GetBase() string {
 func (eb *EditBuffer) GetDispPath() string {
 	return eb.dispPath
 }
-
-/* func (eb *EditBuffer) GetClass() string {
-	return eb.ext
-} */
 
 func (eb *EditBuffer) GetNewLine() NewlineType {
 	return eb.NewlineType

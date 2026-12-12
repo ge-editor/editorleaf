@@ -131,10 +131,10 @@ func TestGuessTargetWord(t *testing.T) {
 		{"x := fooBar + 1", 11, "fooBar", 5, 11, true}, // right behind it
 		{"call(foo_bar)", 8, "foo_bar", 5, 12, true},
 		{"a --foo-bar-- b", 6, "foo-bar", 4, 11, true}, // '-' at both ends is not part of it
-		{"x := 1", 5, "", 0, 0, false},                  // too short
-		{"1foo", 2, "", 0, 0, false},                    // must start with a letter
-		{"foo_", 2, "", 0, 0, false},                    // must end with a letter or digit
-		{"a  b", 2, "", 0, 0, false},                    // between words
+		{"x := 1", 5, "", 0, 0, false},                 // too short
+		{"1foo", 2, "", 0, 0, false},                   // must start with a letter
+		{"foo_", 2, "", 0, 0, false},                   // must end with a letter or digit
+		{"a  b", 2, "", 0, 0, false},                   // between words
 		{"", 0, "", 0, 0, false},
 		{"foo", 9, "", 0, 0, false}, // column out of the row
 	} {
