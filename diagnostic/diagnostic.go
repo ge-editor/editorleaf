@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gdamore/tcell/v3"
 
@@ -117,6 +118,15 @@ var registry = struct {
 	entries map[*editbuffer.EditBuffer]*entry
 }{entries: map[*editbuffer.EditBuffer]*entry{}}
 
+// version counts the changes of the diagnostics of every buffer (Version).
+var version atomic.Uint64
+
+// Version changes whenever the diagnostics of a buffer change: Set, SetFrom,
+// Release, and an edit that moves them. Whoever lists the diagnostics of
+// several buffers (the explorer's "|errors") compares it to know when to list
+// them again.
+func Version() uint64 { return version.Load() }
+
 func entryOf(eb *editbuffer.EditBuffer, create bool) *entry {
 	e := registry.entries[eb]
 	if e == nil && create {
@@ -209,6 +219,7 @@ func SetFrom(eb *editbuffer.EditBuffer, producer string, items []Item) {
 		return int(a.Severity) - int(b.Severity)
 	})
 	e.spans = spansOf(e.items)
+	version.Add(1)
 
 	for _, s := range e.sinks {
 		s.install(e.spans)
@@ -255,6 +266,7 @@ func Release(eb *editbuffer.EditBuffer) {
 	registry.Unlock()
 
 	if e != nil {
+		version.Add(1)
 		if e.removeListener != nil {
 			e.removeListener()
 			e.removeListener = nil
@@ -428,6 +440,7 @@ func (e *entry) onChange(c editbuffer.Change) {
 		e.items = shiftItems(e.items, c)
 	}
 	e.spans = spansOf(e.items)
+	version.Add(1)
 	for _, s := range e.sinks {
 		s.install(e.spans)
 	}

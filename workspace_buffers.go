@@ -60,6 +60,10 @@ func (e *Editorleaf) noteBufferShown() {
 		}
 	}
 	buffersOfWorkspace[w] = list
+
+	// The buffers are shared by the workspaces: the panes of w show them with
+	// the locks of w (readonly.go).
+	syncLocksOfWorkspace(w, e)
 }
 
 // forgetBufferInWorkspace takes eb out of what w remembers: it was closed in w.

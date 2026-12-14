@@ -195,6 +195,9 @@ func (e *Editorleaf) shellCommand() *Command {
 				gecore.Echo.AddText("Usage: ! COMMAND")
 				return true, nil
 			}
+			if !e.editable() {
+				return true, nil
+			}
 			result, err := utils.ExecShellCommand(cmdline)
 			if err != nil {
 				echoShellError(err, result)
@@ -218,6 +221,9 @@ func (e *Editorleaf) shellRegionCommand() *Command {
 			cmdline := commandText(args, "|")
 			if cmdline == "" {
 				gecore.Echo.AddText("Usage: | COMMAND")
+				return true, nil
+			}
+			if !e.editable() {
 				return true, nil
 			}
 			start, stop, err := e.regionBounds()

@@ -18,7 +18,13 @@ import (
 type flags int8
 
 const (
+	// READONLY: the file cannot be written (its permission). It is taken
+	// from the file whenever the file is read.
 	READONLY flags = 1 << iota
+	// LOCKED: the user made the buffer read-only (ESC x read-only). The
+	// file and its permission are not touched; the lock lasts until it is
+	// taken off or the buffer is closed, also over a reload.
+	LOCKED
 )
 
 type EditBuffer struct {
@@ -54,7 +60,7 @@ type EditBuffer struct {
 	// anyway until it is saved.
 	metaDirty bool
 
-	flags // readonly
+	flags // READONLY, LOCKED
 
 	UndoAction *UndoStack
 
@@ -413,10 +419,48 @@ func (eb *EditBuffer) SetReadonly(b bool) {
 	}
 }
 
-// IsReadonly reports whether the buffer is read-only: the file is, or it
-// cannot be written back without loss (see IsLossy).
+// IsReadonly reports whether the buffer cannot be edited: the file is
+// read-only (IsFileReadonly) or the user locked the buffer (IsLocked).
 func (eb *EditBuffer) IsReadonly() bool {
+	return eb.IsFileReadonly() || eb.IsLocked()
+}
+
+// IsFileReadonly reports whether the buffer is read-only because of its file:
+// the file is read-only, or it cannot be written back without loss (see
+// IsLossy). Such a buffer cannot be made editable (SetLocked).
+func (eb *EditBuffer) IsFileReadonly() bool {
 	return eb.flags&READONLY != 0 || eb.codec.lossy
+}
+
+// SetLocked makes the buffer read-only (true) or editable again (false) for
+// the user, without touching the file. Unlocking a buffer whose file is
+// read-only (IsFileReadonly) leaves it read-only.
+func (eb *EditBuffer) SetLocked(b bool) {
+	if b {
+		eb.flags |= LOCKED
+	} else {
+		eb.flags &= ^LOCKED
+	}
+}
+
+// IsLocked reports whether the user made the buffer read-only (SetLocked).
+func (eb *EditBuffer) IsLocked() bool {
+	return eb.flags&LOCKED != 0
+}
+
+// ReadonlyReason says why the buffer cannot be edited, for the echo area, or
+// "" when it can.
+func (eb *EditBuffer) ReadonlyReason() string {
+	switch {
+	case eb.codec.lossy:
+		return "Buffer is read-only: the file cannot be saved in " + eb.codec.spec.String() +
+			" without loss (ESC x reload-encoding NAME)"
+	case eb.flags&READONLY != 0:
+		return "Buffer is read-only: the file is write-protected"
+	case eb.IsLocked():
+		return "Buffer is read-only (C-x C-q or ESC x read-only off makes it editable)"
+	}
+	return ""
 }
 
 func (eb *EditBuffer) IsDirtyFlag() bool {

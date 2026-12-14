@@ -245,6 +245,12 @@ func (e *Editorleaf) startCompletion(trigger string) {
 		}
 		return
 	}
+	if e.editBuffer.IsReadonly() {
+		if !auto {
+			e.editable() // says why
+		}
+		return
+	}
 
 	request := languageService.Complete
 	if auto {
@@ -444,6 +450,9 @@ func identifierStart(line []byte, col int) int {
 //
 // Each replacement is a delete and an insert, two steps of undo.
 func (e *Editorleaf) applyCompletion(item CompletionItem) {
+	if !e.editable() {
+		return
+	}
 	main := item.Edit
 
 	var above []TextEdit
@@ -480,6 +489,9 @@ func (e *Editorleaf) applyCompletion(item CompletionItem) {
 // "modified") and the listeners (tree-sitter, the language server, the
 // layouts) are not told. The cursor is left behind the text, as it would be.
 func (e *Editorleaf) replaceRange(start, end editbuffer.RowsPos, text string) {
+	if !e.editable() {
+		return
+	}
 	if e.rangeTextIs(start, end, text) {
 		e.meta.RowsPos = end
 		e.rememberColumn()

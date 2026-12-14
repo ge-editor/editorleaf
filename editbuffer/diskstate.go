@@ -203,23 +203,30 @@ func (eb *EditBuffer) MarkDeletionTold() { eb.disk.deletedTold = true }
 // it, also used at the head of the rows of the buffer lists (C-x C-b, Alt+p):
 //
 //	DD  the file was deleted on disk (DeletedOnDisk)
-//	%*  read-only and modified
-//	%%  read-only
+//	%*  the file is read-only (IsFileReadonly), modified
+//	%%  the file is read-only
+//	R*  locked by the user (IsLocked, ESC x read-only), modified
+//	R-  locked by the user
 //	~*  modified, the file on disk is not watched (SetDiskWatch)
 //	~-  the file on disk is not watched
 //	**  modified
 //	--  none of these
 //
 // The first ones win: a read-only buffer shows %% or %* also when its file is
-// not watched (it is not saved, so nothing can be overwritten).
+// not watched (it is not saved, so nothing can be overwritten), and a buffer
+// whose file is read-only shows %% also when it is locked.
 func (eb *EditBuffer) StateMark() string {
 	switch {
 	case eb.DeletedOnDisk():
 		return StateMarkDeleted
-	case eb.IsReadonly() && eb.IsDirtyFlag():
+	case eb.IsFileReadonly() && eb.IsDirtyFlag():
 		return "%*"
-	case eb.IsReadonly():
+	case eb.IsFileReadonly():
 		return "%%"
+	case eb.IsLocked() && eb.IsDirtyFlag():
+		return "R*"
+	case eb.IsLocked():
+		return "R-"
 	case eb.diskUnwatched && eb.IsDirtyFlag():
 		return "~*"
 	case eb.diskUnwatched:

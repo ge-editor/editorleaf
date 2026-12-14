@@ -3,6 +3,7 @@ package editorleaf
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/atotto/clipboard"
-	"github.com/gdamore/tcell/v3"
 
 	"github.com/ge-editor/editorleaf/buffer"
 	"github.com/ge-editor/editorleaf/editbuffer"
@@ -19,7 +19,6 @@ import (
 	"github.com/ge-editor/gecore/killbuffer"
 	"github.com/ge-editor/gecore/tree"
 	"github.com/ge-editor/gelog"
-	"github.com/ge-editor/keychord"
 	"github.com/ge-editor/locale"
 	"github.com/ge-editor/theme"
 	"github.com/ge-editor/utils"
@@ -95,22 +94,16 @@ func (e *Editorleaf) SaveFileThen(done func()) {
 		mb.Close() // the prompt of the caller (for example "Save changes?")
 	}
 	base := filepath.Base(path)
-	prompt := fmt.Sprintf("%q is a new file and its name %s. Save it? [y/n]: ", base, warning)
-	session := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
-		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-			switch ev.Str() {
-			case "y", "Y":
-				mb.Close()
-				e.saveFileCheckDisk(done)
-			case "n", "N":
-				mb.Close()
-				gecore.Echo.AddText(fmt.Sprintf("Not saved: %q (C-x C-w saves it under another name)", base)).
-					WithStyle(theme.ColorEchoYellow)
-			}
-			return "", keychord.DispatchExecuted
-		})
+	prompt := fmt.Sprintf("%q is a new file and its name %s. Save it? ", base, warning)
+	AskAnswer(prompt, YesNo, func(a locale.Answer) {
+		switch a {
+		case locale.AnswerYes:
+			e.saveFileCheckDisk(done)
+		case locale.AnswerNo:
+			gecore.Echo.AddText(fmt.Sprintf("Not saved: %q (C-x C-w saves it under another name)", base)).
+				WithStyle(theme.ColorEchoYellow)
+		}
 	})
-	mb.Start(session, func(result keychord.KeyDispatchTransition) {})
 }
 
 // saveFileCheckDisk is SaveFileThen after the check of the name: it asks
@@ -130,44 +123,53 @@ func (e *Editorleaf) saveFileCheckDisk(done func()) {
 		mb.Close() // the prompt of the caller (for example "Save changes?")
 	}
 	base := filepath.Base(eb.GetPath())
-	prompt := fmt.Sprintf("%s was changed on disk after it was read. Overwrite it? [y/n]: ", base)
-	session := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
-		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-			switch ev.Str() {
-			case "y", "Y":
-				mb.Close()
-				e.saveFileNow()
-				if done != nil {
-					done()
-				}
-			case "n", "N":
-				mb.Close()
-				gecore.Echo.AddText("Not saved: " + base + " was changed on disk (ESC x reload-file reads it)").
-					WithStyle(theme.ColorEchoYellow)
+	prompt := fmt.Sprintf("%s was changed on disk after it was read. Overwrite it? ", base)
+	AskAnswer(prompt, YesNo, func(a locale.Answer) {
+		switch a {
+		case locale.AnswerYes:
+			e.saveFileNow()
+			if done != nil {
+				done()
 			}
-			return "", keychord.DispatchExecuted
-		})
+		case locale.AnswerNo:
+			gecore.Echo.AddText("Not saved: " + base + " was changed on disk (ESC x reload-file reads it)").
+				WithStyle(theme.ColorEchoYellow)
+		}
 	})
-	mb.Start(session, func(result keychord.KeyDispatchTransition) {})
 }
 
 // If the file does not exist, a backup error will occur
 func (e *Editorleaf) saveFileNow() {
-	backupMessage := ""
-	if err := e.editBuffer.Backup(); err != nil {
+	backupMessage, err := saveEditBuffer(e.editBuffer)
+	if err != nil {
+		gecore.Echo.AddText(err.Error() + backupMessage)
+		return
+	}
+	gecore.Echo.AddText("Wrote " + e.editBuffer.GetPath() + backupMessage)
+}
+
+// saveEditBuffer saves eb as C-x C-s does: a backup of the file on disk
+// first, then the save (with the formatting of the mode), the cursors of the
+// panes that show eb put back into the formatted text, and the save point of
+// the undo history. backupMessage tells why there is no backup (a new file),
+// in parentheses, or is "". No question is asked here (see SaveFileThen).
+func saveEditBuffer(eb *editbuffer.EditBuffer) (backupMessage string, err error) {
+	if err := eb.Backup(); err != nil {
 		backupMessage = " (" + err.Error() + ")"
 	}
 
-	result, err := e.editBuffer.Save()
+	result, err := eb.Save()
 	if result&editbuffer.ResultSaved == 0 {
-		gecore.Echo.AddText(err.Error() + backupMessage)
-		return
+		if err == nil {
+			err = errors.New("not saved: " + eb.GetPath())
+		}
+		return backupMessage, err
 	}
 
 	if result&editbuffer.ResultFormatted != 0 {
 		tree.ForEachLeafAll(func(l tree.Leaf) bool {
 			ed, ok := l.(*Editorleaf)
-			if !ok {
+			if !ok || ed.editBuffer != eb {
 				return true
 			}
 
@@ -197,9 +199,8 @@ func (e *Editorleaf) saveFileNow() {
 		})
 	}
 
-	gecore.Echo.AddText("Wrote " + e.editBuffer.GetPath() + backupMessage)
-
-	e.editBuffer.UndoAction.SetSavePoint()
+	eb.UndoAction.SetSavePoint()
+	return backupMessage, nil
 }
 
 // If an existing file is specified, it will be overwritten
@@ -852,6 +853,9 @@ func (e *Editorleaf) MoveCursorGoToLine(lineNumber int) {
 // --------------------
 
 func (e *Editorleaf) InsertTab() {
+	if !e.editable() {
+		return
+	}
 	before := e.bsArray.GetIndexOfLastLogicalRow(e.meta.RowsPos.RowIndex)
 
 	w := utils.TabWidth(e.meta.ScreenPos.Col, e.editBuffer.GetTabWidth())
@@ -872,6 +876,9 @@ func (e *Editorleaf) InsertTab() {
 }
 
 func (e *Editorleaf) DeleteRuneBackward() {
+	if !e.editable() {
+		return
+	}
 	start := e.meta.RowsPos
 	stop := e.meta.RowsPos
 
@@ -919,6 +926,9 @@ func (e *Editorleaf) DeleteRune() {
 // deleteRune is DeleteRune; kind is the kind of the edit for undo (C-k at the
 // end of a line deletes the line end as a command of its own).
 func (e *Editorleaf) deleteRune(kind editbuffer.EditKind) {
+	if !e.editable() {
+		return
+	}
 	start := e.meta.RowsPos
 	stop := e.meta.RowsPos
 
@@ -941,6 +951,9 @@ func (e *Editorleaf) deleteRune(kind editbuffer.EditKind) {
 }
 
 func (e *Editorleaf) Autoindent() {
+	if !e.editable() {
+		return
+	}
 	line := e.editBuffer.Rows().Row(e.meta.RowsPos.RowIndex)
 	indent := make([]byte, 0, line.Length())
 	indent = append(indent, '\n')
@@ -966,6 +979,9 @@ func (e *Editorleaf) Autoindent() {
 // unix-line-discard
 // backward-kill-line
 func (e *Editorleaf) BackwardKillLine() {
+	if !e.editable() {
+		return
+	}
 	if e.meta.RowsPos.ColIndex == 0 {
 		e.DeleteRuneBackward()
 		return
@@ -1001,6 +1017,9 @@ func (e *Editorleaf) BackwardKillLine() {
 // If not at the EOL, remove contents of the current line from the cursor to the end.
 // Otherwise behave like 'delete'.
 func (e *Editorleaf) KillLine() {
+	if !e.editable() {
+		return
+	}
 	lines := e.editBuffer.Rows()
 	line := lines.Row(e.meta.RowsPos.RowIndex)
 	if line.IsColIndexAtRowEnd(e.meta.RowsPos.ColIndex) {
@@ -1035,6 +1054,9 @@ func (e *Editorleaf) KillLine() {
 // --------------------
 
 func (e *Editorleaf) YankFromClipboard() {
+	if !e.editable() {
+		return
+	}
 	s, err := clipboard.ReadAll()
 	if err != nil {
 		gecore.Echo.AddText(err.Error())
@@ -1044,6 +1066,9 @@ func (e *Editorleaf) YankFromClipboard() {
 }
 
 func (e *Editorleaf) Yank() {
+	if !e.editable() {
+		return
+	}
 	b := killbuffer.KillBuffer.GetLast()
 	if b == nil {
 		return
@@ -1112,6 +1137,9 @@ func (e *Editorleaf) killRegion(start, stop editbuffer.RowsPos) {
 // deleteRegion removes [start, stop) like killRegion, with undo and boundary bookkeeping,
 // but without putting the text into the kill buffer.
 func (e *Editorleaf) deleteRegion(start, stop editbuffer.RowsPos) editbuffer.Rows_ {
+	if !e.editable() {
+		return nil
+	}
 	removed := e.editBuffer.RemoveRegion(start, stop)
 	if removed == nil {
 		return nil
@@ -1135,6 +1163,9 @@ func (e *Editorleaf) deleteRegion(start, stop editbuffer.RowsPos) editbuffer.Row
 // Kill region between last mark to cursor
 // and push undo and kill buffers
 func (e *Editorleaf) KillRegion() {
+	if !e.editable() {
+		return
+	}
 	mark := e.findLastByEditBuffer()
 	if mark == nil {
 		gecore.Echo.AddText("The mark is not set now, so there is no region")
@@ -1171,6 +1202,9 @@ func (e *Editorleaf) IsRedoEmpty() bool {
 // files (a rename, a code action) is taken back in all of them
 // (undoWorkspaceEdit).
 func (e *Editorleaf) Undo() {
+	if !e.editable() {
+		return
+	}
 	if e.undoWorkspaceEdit() {
 		return
 	}
@@ -1258,6 +1292,9 @@ func (e *Editorleaf) undoStep() {
 // Redo does again the step Undo took back. An edit of several files that
 // Undo took back in all of them is done again in all of them.
 func (e *Editorleaf) Redo() {
+	if !e.editable() {
+		return
+	}
 	if e.redoWorkspaceEdit() {
 		return
 	}
@@ -1431,6 +1468,9 @@ const noUndo editbuffer.EditKind = -1
 // insertRows inserts data at the cursor and moves the cursor after it. kind
 // is the kind of the edit for undo (editbuffer.EditKind), or noUndo.
 func (e *Editorleaf) insertRows(data editbuffer.Rows_, kind editbuffer.EditKind) {
+	if !e.editable() {
+		return
+	}
 	// Nothing to insert (an empty string): the buffer, the cursor, the marks
 	// and the undo history stay as they are. An empty INSERT in the history
 	// made the buffer "modified" although nothing changed.

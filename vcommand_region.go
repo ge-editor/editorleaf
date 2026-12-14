@@ -57,6 +57,9 @@ func (e *Editorleaf) tabWidth() int {
 // level (C-x >). Empty lines are left empty. The cursor and the marks stay
 // at the same text, so the region can be indented again.
 func (e *Editorleaf) IndentRegion() {
+	if !e.editable() {
+		return
+	}
 	first, last, ok := e.regionRows()
 	if !ok {
 		return
@@ -111,6 +114,9 @@ func (e *Editorleaf) outdentBytes(row int) int {
 // level (C-x <). Lines that do not start with a tab or a space are left
 // as they are.
 func (e *Editorleaf) OutdentRegion() {
+	if !e.editable() {
+		return
+	}
 	first, last, ok := e.regionRows()
 	if !ok {
 		return
@@ -186,6 +192,9 @@ func (e *Editorleaf) DeleteWordBackward() {
 }
 
 func (e *Editorleaf) deleteWordRegion(start, stop editbuffer.RowsPos) {
+	if !e.editable() {
+		return
+	}
 	if cmpRowsPos(start, stop) >= 0 {
 		return // the cursor could not move (the movement said so)
 	}

@@ -43,6 +43,9 @@ func (e *Editorleaf) EditAtMultiCursors(edit func()) {
 	if !e.IsMultiCursorFinished() || len(e.multi.positions) == 0 {
 		return
 	}
+	if !e.editable() {
+		return
+	}
 	cursors := e.MultiCursorPositions() // the edits change e.multi.positions
 
 	screenPos := e.meta.ScreenPos

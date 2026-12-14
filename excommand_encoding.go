@@ -64,6 +64,9 @@ func (e *Editorleaf) encodingCommand() *Command {
 				"ESC x reload-encoding NAME reads it in another encoding").WithStyle(theme.ColorEchoYellow)
 			return true, nil
 		}
+		if !e.editable() {
+			return true, nil
+		}
 		if err := eb.CheckEncoding(spec); err != nil {
 			gecore.Echo.AddText("Not changed: " + err.Error()).WithStyle(theme.ColorEchoRed)
 			return true, nil
@@ -144,6 +147,9 @@ func (e *Editorleaf) newlineCommand() *Command {
 			nt = editbuffer.NewlineTypeCR
 		default:
 			gecore.Echo.AddText("Unknown newline: " + name + " (lf, crlf, cr)").WithStyle(theme.ColorEchoRed)
+			return true, nil
+		}
+		if !e.editable() {
 			return true, nil
 		}
 		eb.SetNewline(nt)

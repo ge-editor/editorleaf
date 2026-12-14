@@ -12,6 +12,7 @@ import (
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/tree"
 	"github.com/ge-editor/keychord"
+	"github.com/ge-editor/locale"
 	"github.com/ge-editor/theme"
 )
 
@@ -88,36 +89,29 @@ func CheckExternalChange() {
 	eb.IgnoreDiskChange()
 
 	base := filepath.Base(eb.GetPath())
-	prompt := fmt.Sprintf("%s was changed on disk. Reload it? (i: stop watching) [y/n/i]: ", base)
+	ignore := AnswerLabel(locale.AnswerIgnore)
+	prompt := fmt.Sprintf("%s was changed on disk. Reload it? (%s: stop watching) ", base, ignore)
 	if eb.IsDirtyFlag() {
-		prompt = fmt.Sprintf("%s was changed on disk and has unsaved changes. Discard them and reload? (i: stop watching) [y/n/i]: ", base)
+		prompt = fmt.Sprintf("%s was changed on disk and has unsaved changes. Discard them and reload? (%s: stop watching) ", base, ignore)
 	}
 
 	// A key sequence that was started (C-x ...) must not go on after the
 	// question.
 	keychord.ResetAllRootNodes()
 
-	mb := MinibufferManager()
-	session := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
-		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-			switch ev.Str() {
-			case "y", "Y":
-				mb.Close()
-				e.ReloadFile()
-			case "n", "N":
-				mb.Close()
-				gecore.Echo.AddText("Not reloaded: " + base + " differs from the file on disk").
-					WithStyle(theme.ColorEchoYellow)
-			case "i", "I":
-				mb.Close()
-				eb.SetDiskWatch(false)
-				gecore.Echo.AddText("Not watching " + base + " for changes on disk (saving still checks; ESC x disk-watch to resume)").
-					WithStyle(theme.ColorEchoYellow)
-			}
-			return "", keychord.DispatchExecuted
-		})
+	AskAnswer(prompt, YesNoIgnore, func(a locale.Answer) {
+		switch a {
+		case locale.AnswerYes:
+			e.ReloadFile()
+		case locale.AnswerNo:
+			gecore.Echo.AddText("Not reloaded: " + base + " differs from the file on disk").
+				WithStyle(theme.ColorEchoYellow)
+		case locale.AnswerIgnore:
+			eb.SetDiskWatch(false)
+			gecore.Echo.AddText("Not watching " + base + " for changes on disk (saving still checks; ESC x disk-watch to resume)").
+				WithStyle(theme.ColorEchoYellow)
+		}
 	})
-	mb.Start(session, func(result keychord.KeyDispatchTransition) {})
 }
 
 // tellDeleted tells in the minibuffer that the file of eb was deleted on

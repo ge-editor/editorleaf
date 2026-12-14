@@ -13,13 +13,12 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/gdamore/tcell/v3"
-
 	"github.com/ge-editor/editorleaf/buffer"
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/tree"
 	"github.com/ge-editor/keychord"
+	"github.com/ge-editor/locale"
 	"github.com/ge-editor/theme"
 )
 
@@ -127,47 +126,45 @@ func (qg *quitGuard) askNext() {
 	// Looked at now, not from an earlier check: the file may have been
 	// changed by another program while ge was open.
 	changedOnDisk := buffSet.DiskDiffers()
-	prompt := fmt.Sprintf("Save modified buffer %s? [y/n]: ", base)
+	prompt := fmt.Sprintf("Save modified buffer %s? ", base)
 	if changedOnDisk {
-		prompt = fmt.Sprintf("Save modified buffer %s? It was changed on disk after it was read; saving overwrites it. [y/n]: ", base)
+		prompt = fmt.Sprintf("Save modified buffer %s? It was changed on disk after it was read; saving overwrites it. ", base)
 	} else if warning := newFileNameWarning(buffSet.GetPath()); warning != "" {
 		// A new file whose name looks like a mistake (filename_check.go):
 		// the answer to this question is the confirmation.
-		prompt = fmt.Sprintf("Save modified buffer %s? It is a new file and its name %s. [y/n]: ", base, warning)
+		prompt = fmt.Sprintf("Save modified buffer %s? It is a new file and its name %s. ", base, warning)
 	}
 
-	mbSession := NewSession(prompt, func(km *keychord.RootNode, miniEditor *Editorleaf) {
-		km.BindKeyEvent(func(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-			switch ev.Str() {
-			case "y", "Y":
-				// The file may have been changed while the question was
-				// open: ask again, now with the warning.
-				if !changedOnDisk && buffSet.DiskDiffers() {
-					qg.MinibufferManager.Close()
-					qg.askNext()
-					return "", keychord.DispatchExecuted
+	// The minibuffer stays open: the next question replaces it, and a save
+	// that failed leaves this one to be answered again.
+	mbSession := NewAnswerSession(prompt, YesNo, func(a locale.Answer) {
+		switch a {
+		case locale.AnswerYes:
+			// The file may have been changed while the question was
+			// open: ask again, now with the warning.
+			if !changedOnDisk && buffSet.DiskDiffers() {
+				qg.MinibufferManager.Close()
+				qg.askNext()
+				return
+			}
+			// The version on disk is kept by the backup.
+			if changedOnDisk {
+				if err := buffSet.Backup(); err != nil {
+					gecore.Echo.AddText("⚠ backup: " + err.Error() + " " + base).WithStyle(theme.ColorEchoYellow)
 				}
-				// The version on disk is kept by the backup.
-				if changedOnDisk {
-					if err := buffSet.Backup(); err != nil {
-						gecore.Echo.AddText("⚠ backup: " + err.Error() + " " + base).WithStyle(theme.ColorEchoYellow)
-					}
-				}
-				// save
-				_, err := buffSet.Save()
-				if err != nil {
-					gecore.Echo.AddText("⚠" + err.Error() + " " + base).WithStyle(theme.ColorEchoRed)
-				} else {
-					qg.currentIndex++
-					qg.askNext()
-				}
-			case "n", "N":
+			}
+			// save
+			_, err := buffSet.Save()
+			if err != nil {
+				gecore.Echo.AddText("⚠" + err.Error() + " " + base).WithStyle(theme.ColorEchoRed)
+			} else {
 				qg.currentIndex++
 				qg.askNext()
-			default:
 			}
-			return "", keychord.DispatchExecuted
-		})
+		case locale.AnswerNo:
+			qg.currentIndex++
+			qg.askNext()
+		}
 	})
 
 	qg.MinibufferManager.Start(mbSession, nil)

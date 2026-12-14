@@ -175,6 +175,9 @@ func (e *Editorleaf) format() {
 		gecore.Echo.AddText("No language service")
 		return
 	}
+	if !e.editable() {
+		return
+	}
 
 	eb := e.editBuffer
 	languageService.Format(eb, func(res FormatResult, err error) {
@@ -188,6 +191,9 @@ func (e *Editorleaf) format() {
 		}
 		if len(res.Edits) == 0 {
 			gecore.Echo.AddText("Already formatted")
+			return
+		}
+		if !e.editable() { // made read-only while the server was formatting
 			return
 		}
 

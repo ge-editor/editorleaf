@@ -335,3 +335,21 @@ func TestSetFromKeepsTheOthers(t *testing.T) {
 		t.Fatalf("after SetFrom(nil): %v", got)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	eb := editbuffer.NewEditBuffer(nil)
+	v := Version()
+	Set(eb, nil) // nothing stored and nothing to store
+	if Version() != v {
+		t.Error("an empty Set of an unknown buffer changed the version")
+	}
+	Set(eb, []Item{item(0, 0, 0, 1, Error, "e")})
+	if Version() == v {
+		t.Error("Set did not change the version")
+	}
+	v = Version()
+	Release(eb)
+	if Version() == v {
+		t.Error("Release did not change the version")
+	}
+}

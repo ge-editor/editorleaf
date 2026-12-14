@@ -23,8 +23,8 @@ func (e *Editorleaf) EditBuffer() *editbuffer.EditBuffer { return e.editBuffer }
 // do not contain line ends. It is one undo step; the cursor is left behind
 // the text.
 func (e *Editorleaf) ReplaceRows(start, end int, rows [][]byte) error {
-	if e.editBuffer.IsReadonly() {
-		return errors.New("buffer is read-only")
+	if reason := e.editBuffer.ReadonlyReason(); reason != "" {
+		return errors.New(reason)
 	}
 	n := e.RowsLength()
 	if start < 0 || start > end || end > n {

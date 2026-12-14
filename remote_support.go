@@ -1,11 +1,18 @@
 package editorleaf
 
-import "github.com/ge-editor/editorleaf/editbuffer"
+import (
+	"errors"
+
+	"github.com/ge-editor/editorleaf/editbuffer"
+)
 
 // ReplaceAllBytes replaces the whole text of the buffer with data, as
 // undoable edits (a delete of everything and an insert), and puts the cursor
 // at the start. It is used by "ge-remote --replace-buffer-stdin".
 func (e *Editorleaf) ReplaceAllBytes(data []byte) error {
+	if reason := e.editBuffer.ReadonlyReason(); reason != "" {
+		return errors.New(reason)
+	}
 	rs, err := SplitRows(data)
 	if err != nil {
 		return err

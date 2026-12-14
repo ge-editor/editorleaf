@@ -19,6 +19,9 @@ import (
 //
 // The cursor stays at the same place in the text. Marks follow the edits.
 func (e *Editorleaf) ToggleCommentRegion() {
+	if !e.editable() {
+		return
+	}
 	style, ok := lang.CommentStyleOf(*e.editBuffer.GetLangMode())
 	if !ok {
 		gecore.Echo.AddText(fmt.Sprintf("No comment syntax in %s mode", (*e.editBuffer.GetLangMode()).Name()))

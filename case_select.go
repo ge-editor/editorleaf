@@ -64,6 +64,9 @@ type caseSelection struct {
 // be entered then.
 func (e *Editorleaf) BeginCaseSelect(fromMark bool) bool {
 	e.EndCaseSelect()
+	if !e.editable() {
+		return false
+	}
 
 	var start, end editbuffer.RowsPos
 

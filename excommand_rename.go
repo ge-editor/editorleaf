@@ -70,6 +70,8 @@ func (rec *renameRecord) blocker() string {
 			return name + " was closed"
 		case f.eb.UndoAction.Gen() != f.genAfter:
 			return name + " was edited since"
+		case f.eb.IsReadonly():
+			return name + " is read-only"
 		}
 	}
 	return ""
@@ -338,6 +340,9 @@ func (e *Editorleaf) planRename(we *WorkspaceEdit) (*renamePlan, error) {
 				return nil, fmt.Errorf("%s and %s are the same file", other, name)
 			}
 			seen[eb] = name
+			if eb.IsReadonly() {
+				return nil, fmt.Errorf("%s is read-only", name)
+			}
 			f.eb = eb
 			f.rows = rowsOf(eb)
 
@@ -442,6 +447,9 @@ func (e *Editorleaf) applyRename(we *WorkspaceEdit) error {
 		}
 
 		f.eb = e.editBuffer
+		if f.eb.IsReadonly() {
+			return abort(fmt.Errorf("%s is read-only", name))
+		}
 		f.rows = rowsOf(f.eb)
 		if _, err := validateEdits(f.rows, f.edits); err != nil {
 			return abort(fmt.Errorf("%s: %w", name, err))

@@ -339,8 +339,7 @@ func (e *Editorleaf) MovePrevFoundWord() {
 // replacement; with regex, $1 and ${name} are expanded. It is one undo step.
 // It returns false if nothing was replaced.
 func (e *Editorleaf) ReplaceCurrent(template string, regex bool) bool {
-	if e.editBuffer.IsReadonly() {
-		gecore.Echo.AddText("Buffer is read-only")
+	if !e.editable() {
 		return false
 	}
 	sr := e.meta.Search
@@ -396,8 +395,7 @@ func (e *Editorleaf) ReplaceCurrent(template string, regex bool) bool {
 // step. The generation is used up by it, the other generations are searched
 // again. It returns the number of replacements.
 func (e *Editorleaf) ReplaceAll(template string, regex bool) int {
-	if e.editBuffer.IsReadonly() {
-		gecore.Echo.AddText("Buffer is read-only")
+	if !e.editable() {
 		return 0
 	}
 	sr := e.meta.Search
