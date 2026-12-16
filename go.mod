@@ -5,9 +5,9 @@ go 1.26.0
 require (
 	github.com/atotto/clipboard v0.1.4
 	github.com/gdamore/tcell/v3 v3.6.0
-	github.com/ge-editor/gecore v0.9.0
+	github.com/ge-editor/gecore v0.9.2
 	github.com/ge-editor/gelog v0.9.0
-	github.com/ge-editor/keychord v0.9.0
+	github.com/ge-editor/keychord v0.9.2
 	github.com/ge-editor/locale v0.9.1
 	github.com/ge-editor/theme v0.9.0
 	github.com/ge-editor/utils v0.9.0
