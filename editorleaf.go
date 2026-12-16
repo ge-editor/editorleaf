@@ -1301,7 +1301,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					TotalCellWidth:           totalCellWidthForTab + currentCell.Width,
 				})
 				cacheCellInfo(&runeWidth, bytePosOfRow,
-					currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
+					currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 					sy-startScreenY, sx, hangingIndentWidth)
 				if isDraw {
 					st := e.columnOverStyle(sx, sy, currentCell.Width, currentCell.Style)
@@ -1336,7 +1336,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					s := prevCell.Style
 					if locale.Is(prevCell, locale.CONTROLCODE) {
 						cacheCellInfo(&runeWidth, bytePosOfRow-prevCell.Size,
-							prevCell.Ch, prevRef, 1, 1, prevCell.Class,
+							prevRef, 1, 1, prevCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, prevCell.Width, s)
@@ -1349,7 +1349,7 @@ func (e *Editorleaf) drawLineWithCompute(
 						// of where it was drawn before is not in it.
 						s := prevCell.Style
 						cacheCellInfo(&runeWidth, bytePosOfRow-prevCell.Size,
-							prevCell.Ch, prevRef, prevCell.Size, prevCell.Width, prevCell.Class,
+							prevRef, prevCell.Size, prevCell.Width, prevCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							e.setCellInEditArea(sx, sy, s, prevCell.Ch, prevCell.Width) // ★
@@ -1360,7 +1360,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					if locale.Is(currentCell, locale.CONTROLCODE) { // ★★
 						// Does this need to be checked?
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, currentRef, 1, 1, currentCell.Class,
+							currentRef, 1, 1, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, currentCell.Width, s)
@@ -1370,7 +1370,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					} else {
 						// Does this need to be checked?
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
+							currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							e.setCellInEditArea(sx, sy, s, currentCell.Ch, currentCell.Width) // ★★
@@ -1396,7 +1396,7 @@ func (e *Editorleaf) drawLineWithCompute(
 					s := currentCell.Style                          // ★★
 					if locale.Is(currentCell, locale.CONTROLCODE) { // ★★
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, currentRef, 1, 1, currentCell.Class,
+							currentRef, 1, 1, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, currentCell.Width, s)
@@ -1405,7 +1405,7 @@ func (e *Editorleaf) drawLineWithCompute(
 						}
 					} else {
 						cacheCellInfo(&runeWidth, bytePosOfRow,
-							currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
+							currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 							sy-startScreenY, sx, hangingIndentWidth)
 						if isDraw {
 							s = e.columnOverStyle(sx, sy, currentCell.Width, s)
@@ -1453,7 +1453,7 @@ func (e *Editorleaf) drawLineWithCompute(
 			}
 		} else { // if sx+currentCell.Width < contentWidth
 			cacheCellInfo(&runeWidth, bytePosOfRow,
-				currentCell.Ch, currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
+				currentRef, currentCell.Size, currentCell.Width, currentCell.Class,
 				sy-startScreenY, sx, hangingIndentWidth)
 
 			if isDraw {
@@ -1510,12 +1510,13 @@ func (e *Editorleaf) drawLineWithCompute(
 	}
 
 	//
-	e.bsArray.Set(rowIndex, bo, hangingIndentWidth, runeWidth)
+	e.bsArray.Set(rowIndex, bo, hangingIndentWidth, runeWidth, rowSnapshot)
 	e.bsArray.rows[rowIndex].Concealed = len(concealRanges) > 0
 
 	if isDraw {
 		// Trailing whitespace and marks
-		e.paintRowOverlays(rowIndex, startScreenY, runeWidth, e.bsArray.rows[rowIndex].TrailingStart, hangingIndentWidth)
+		row := &e.bsArray.rows[rowIndex]
+		e.paintRowOverlays(rowIndex, startScreenY, runeWidth, row.Text, row.TrailingStart, hangingIndentWidth)
 		e.bsArray.rows[rowIndex].HighlightStamp = stamp
 	}
 	return sy - startScreenY, false
@@ -1579,6 +1580,8 @@ func (e *Editorleaf) drawLine(
 	}
 
 	runeWidthCache := e.bsArray.rows[rowIndex].RuneWidthCache
+	rowText := e.bsArray.rows[rowIndex].Text
+	e.checkLayoutText(rowIndex, rowText)
 
 	// Skip FindHighlightSpan when neither highlights nor the cursor changed.
 	// Cursor position only affects the row that contains the cursor.
@@ -1628,7 +1631,7 @@ func (e *Editorleaf) drawLine(
 				updateHighlight(bytePosOfRow)
 			}
 
-			cell := runeWidthCache[bytePosOfRow].cell() // Read the updated value
+			cell := runeWidthCache[bytePosOfRow].cell(rowText, bytePosOfRow) // Read the updated value
 			style := cell.Style
 
 			// Beyond the recommended column width a default background
@@ -1698,7 +1701,7 @@ func (e *Editorleaf) drawLine(
 	}
 
 	// Trailing whitespace and marks
-	e.paintRowOverlays(rowIndex, startScreenY, runeWidthCache, e.bsArray.rows[rowIndex].TrailingStart, hangingIndentWidth)
+	e.paintRowOverlays(rowIndex, startScreenY, runeWidthCache, rowText, e.bsArray.rows[rowIndex].TrailingStart, hangingIndentWidth)
 
 	// Line number
 	if e.mode != ModeMinibuffer {
@@ -1821,7 +1824,6 @@ func (f *spanFinder) find(layer *highlight.HighlightsLayer, priority int, pos ed
 func cacheCellInfo(
 	cache *[]layoutCell,
 	bytePosOfRow int,
-	ch rune, // int32
 	ref spanRef, // the text style; see layoutCell.style
 	size int,
 	width int, // screen cell width
@@ -1838,7 +1840,6 @@ func cacheCellInfo(
 	(*cache)[bytePosOfRow] = layoutCell{
 		span:   ref.span,
 		active: ref.active,
-		ch:     ch,
 		class:  uint32(class),
 		size:   uint8(size),
 		width:  uint16(width),

@@ -2,54 +2,76 @@ package editorleaf
 
 import (
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ge-editor/locale"
+	"github.com/ge-editor/theme"
 )
 
-// cacheOf builds a cell cache like drawLineWithCompute does: one cell per
-// character at the byte position of its first byte, none at the
-// continuation bytes, and the LF at the end.
-func cacheOf(cells ...locale.Cell) []layoutCell {
-	n := 0
-	for _, c := range cells {
-		n += c.Size
+// cacheOf lays text (a row, without its LF) out like drawLineWithCompute
+// does, as far as trailingWhitespaceStart looks: one cell per character at
+// the byte position of its first byte, none at the continuation bytes, TAB
+// with its class, and the LF at the end.
+func cacheOf(text string) ([]layoutCell, []byte) {
+	cache := make([]layoutCell, len(text)+1)
+	for p := 0; p < len(text); {
+		r, size := utf8.DecodeRuneInString(text[p:])
+		var class locale.CharClass
+		if r == '\t' {
+			class = locale.TAB
+		}
+		cacheCellInfo(&cache, p, spanRef{}, size, 1, class, 0, 0, 0)
+		p += size
 	}
-	cache := make([]layoutCell, n)
-	p := 0
-	for _, c := range cells {
-		cacheCellInfo(&cache, p, c.Ch, spanRef{}, c.Size, c.Width, c.Class, 0, 0, 0)
-		p += c.Size
-	}
-	return cache
+	cacheCellInfo(&cache, len(text), spanRef{}, 1, 1, locale.NEWLINE, 0, 0, 0)
+	return cache, []byte(text)
 }
 
 func TestTrailingWhitespaceStart(t *testing.T) {
-	ch := func(r rune, size int) locale.Cell { return locale.Cell{Ch: r, Size: size} }
-	space := ch(' ', 1)
-	tab := locale.Cell{Ch: '»', Size: 1, Class: locale.TAB}
-	lf := ch('¬', 1)
-
 	tests := []struct {
-		name  string
-		cache []layoutCell
-		want  int
+		name string
+		text string
+		want int
 	}{
-		{"empty row", cacheOf(lf), -1},
-		{"no trailing", cacheOf(ch('a', 1), ch('b', 1), lf), -1},
-		{"spaces", cacheOf(ch('a', 1), space, space, lf), 1},
-		{"space and tab", cacheOf(ch('a', 1), ch('b', 1), space, tab, lf), 2},
-		{"space inside only", cacheOf(ch('a', 1), space, ch('b', 1), lf), -1},
-		{"only whitespace", cacheOf(tab, space, lf), 0},
-		{"after a multi-byte character", cacheOf(ch('あ', 3), space, lf), 3},
-		{"multi-byte after a space", cacheOf(space, ch('あ', 3), lf), -1},
+		{"empty row", "", -1},
+		{"no trailing", "ab", -1},
+		{"spaces", "a  ", 1},
+		{"space and tab", "ab \t", 2},
+		{"space inside only", "a b", -1},
+		{"only whitespace", "\t ", 0},
+		{"after a multi-byte character", "あ ", 3},
+		{"multi-byte after a space", " あ", -1},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := trailingWhitespaceStart(tt.cache); got != tt.want {
+			if got := trailingWhitespaceStart(cacheOf(tt.text)); got != tt.want {
 				t.Errorf("trailingWhitespaceStart = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+// The character of a cell is read from the text of the row; TAB, LF and EOF
+// are drawn as their marks.
+func TestLayoutCellGlyph(t *testing.T) {
+	cache, text := cacheOf("aあ\t")
+	for _, tc := range []struct {
+		p    int
+		want rune
+	}{
+		{0, 'a'},
+		{1, 'あ'},
+		{4, theme.MarkTab},
+		{5, theme.MarkNewline},
+	} {
+		if got := cache[tc.p].cell(text, tc.p).Ch; got != tc.want {
+			t.Errorf("cell(%d).Ch = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+	eof := layoutCell{size: 1, class: uint32(locale.EOF)}
+	if got := eof.glyph(text, len(text)); got != theme.MarkEOF {
+		t.Errorf("EOF glyph = %q, want %q", got, theme.MarkEOF)
 	}
 }
 

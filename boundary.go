@@ -90,6 +90,18 @@ type RowLayout struct {
 	// (see layoutCell), with one more entry for the LF or the EOF.
 	RuneWidthCache []layoutCell
 
+	// Text is the row as it was laid out (without the LF): the characters
+	// of RuneWidthCache are read from it (layoutCell.glyph).
+	//
+	// It is the buffer's row itself, not a copy. That is safe because the
+	// bytes of a row are only changed in place by an edit that starts in
+	// that row (Row_.Delete, and the truncate and append of a removal over
+	// several rows; an insertion makes a new row), and the change listener
+	// clears the layout of the start row (applyChange) under the lock the
+	// draw holds too. A debug build checks it in drawLine
+	// (checkLayoutText).
+	Text []byte
+
 	// TrailingStart is where the spaces and tabs at the end of the row
 	// start (trailingWhitespaceStart), or -1.
 	TrailingStart int
@@ -139,6 +151,7 @@ func (b *BoundariesArray) Set(
 	boundaries []Boundary, // index is logical row number
 	hangingIndentWidth int,
 	runeWidths []layoutCell, // index is rowIndex byte position
+	text []byte, // the row laid out, without the LF (not copied)
 ) {
 	utils.EnsureSize(&b.rows, rowIndex)
 
@@ -146,7 +159,8 @@ func (b *BoundariesArray) Set(
 		Boundaries:         boundaries,
 		HangingIndentWidth: hangingIndentWidth,
 		RuneWidthCache:     runeWidths,
-		TrailingStart:      trailingWhitespaceStart(runeWidths),
+		Text:               text,
+		TrailingStart:      trailingWhitespaceStart(runeWidths, text),
 	}
 }
 

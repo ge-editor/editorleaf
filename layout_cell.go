@@ -1,6 +1,8 @@
 package editorleaf
 
 import (
+	"unicode/utf8"
+
 	"github.com/gdamore/tcell/v3"
 
 	"github.com/ge-editor/editorleaf/highlight"
@@ -13,16 +15,19 @@ import (
 // character have the zero layoutCell, Size 0).
 //
 // It used to be a locale.Cell: a tcell.Style and five ints, about 120 bytes for
-// every byte of the row. This is 32 bytes, and the style is not a copy: it is
+// every byte of the row. This is 24 bytes, and the style is not a copy: it is
 // the span it comes from (see style), and the styles of the special
 // characters come from their class.
+//
+// The character itself is not kept either: it is read from the text the row
+// was laid out from (RowLayout.Text), and the marks drawn for TAB, LF and EOF
+// come from the class (see glyph).
 type layoutCell struct {
 	// span is the span the text style comes from (nil: none, or not looked
 	// up yet; see highlightStamp), active is whether the cursor was in it.
 	// Spans are not changed once published, so the pointer stays right
 	// until the stamp says that the spans changed.
 	span   *highlight.Span
-	ch     rune
 	class  uint32 // locale.CharClass
 	lri    int32  // LogicalRowIndex
 	twl    int32  // TotalWidthLogicalRow
@@ -66,10 +71,31 @@ func (c layoutCell) style() tcell.Style {
 	return c.span.Color
 }
 
-// cell returns the character as a locale.Cell, with its style.
-func (c layoutCell) cell() locale.Cell {
+// glyph is the character drawn for the cell at byte position p of text (the
+// text the row was laid out from, without the LF): the mark of TAB, LF and
+// EOF, else the character of text at p (a control code is drawn as ^ and
+// glyph+64).
+func (c layoutCell) glyph(text []byte, p int) rune {
+	cl := locale.CharClass(c.class)
+	switch {
+	case cl&locale.EOF != 0:
+		return theme.MarkEOF
+	case cl&locale.TAB != 0:
+		return theme.MarkTab
+	case cl&locale.NEWLINE != 0:
+		return theme.MarkNewline
+	case p >= 0 && p < len(text):
+		r, _ := utf8.DecodeRune(text[p:])
+		return r
+	}
+	return ' '
+}
+
+// cell returns the character at byte position p of text (see glyph) as a
+// locale.Cell, with its style.
+func (c layoutCell) cell(text []byte, p int) locale.Cell {
 	return locale.Cell{
-		Ch:                   c.ch,
+		Ch:                   c.glyph(text, p),
 		Style:                c.style(),
 		Size:                 int(c.size),
 		Width:                int(c.width),

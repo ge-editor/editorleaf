@@ -294,15 +294,15 @@ func (e *Editorleaf) layoutEmbedRow(startScreenY, rowIndex, cursorLogicalCY int,
 	n := len(row) + 1 // + LF or EOF
 	cells := make([]layoutCell, n)
 	for p := 0; p < len(row); {
-		r, size := utf8.DecodeRune(row[p:])
-		cells[p] = layoutCell{ch: r, size: uint8(size)}
+		_, size := utf8.DecodeRune(row[p:])
+		cells[p] = layoutCell{size: uint8(size)}
 		p += size
 	}
 	last := locale.NEWLINE
 	if isFinal {
 		last = locale.EOF
 	}
-	cells[len(row)] = layoutCell{ch: '\n', size: 1, class: uint32(last)}
+	cells[len(row)] = layoutCell{size: 1, class: uint32(last)}
 
 	// Every display line has all the bytes of the row: a movement of the
 	// text that looks a display line up finds the start of the row (the
@@ -311,7 +311,7 @@ func (e *Editorleaf) layoutEmbedRow(startScreenY, rowIndex, cursorLogicalCY int,
 	for i := range bo {
 		bo[i] = Boundary{StartLogicalRowByteIndex: 0, StopLogicalRowByteIndex: n}
 	}
-	e.bsArray.Set(rowIndex, bo, 0, cells)
+	e.bsArray.Set(rowIndex, bo, 0, cells, row)
 	e.bsArray.rows[rowIndex].Embed = b
 	if isDraw {
 		return e.drawEmbedRow(startScreenY, rowIndex, cursorLogicalCY)

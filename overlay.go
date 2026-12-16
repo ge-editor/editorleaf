@@ -165,7 +165,7 @@ func sameMarkSpans(hl *highlight.Highlights, order []editbuffer.RowsPos, isLast 
 // trailingStart is where the trailing whitespace of the row starts, or -1
 // (trailingWhitespaceStart, kept in RowLayout when the row is laid out: it is
 // not looked for again in every draw).
-func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layoutCell, trailingStart, hangingIndentWidth int) {
+func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layoutCell, text []byte, trailingStart, hangingIndentWidth int) {
 	if len(cache) == 0 {
 		return
 	}
@@ -173,7 +173,7 @@ func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layout
 		// A viewer in the minibuffer (F1, ESC x info) shows its own mark
 		// (ViewerMark), as the editor shows its marks; nothing else.
 		if e.mode == ModeMinibuffer && e.meta != nil && e.meta.HighlightLayer != nil {
-			e.paintMarks(rowIndex, startScreenY, cache, hangingIndentWidth)
+			e.paintMarks(rowIndex, startScreenY, cache, text, hangingIndentWidth)
 		}
 		return
 	}
@@ -183,7 +183,7 @@ func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layout
 		if start := trailingStart; start >= 0 {
 			style := theme.ColorTrailingWhitespaceBackground
 			for p := start; p < len(cache)-1; {
-				cell := cache[p].cell()
+				cell := cache[p].cell(text, p)
 				if cell.Size == 0 {
 					p++
 					continue
@@ -204,11 +204,11 @@ func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layout
 	if e.meta == nil || e.meta.HighlightLayer == nil {
 		return
 	}
-	e.paintMisspelled(rowIndex, startScreenY, cache, hangingIndentWidth)
-	e.paintMarks(rowIndex, startScreenY, cache, hangingIndentWidth)
+	e.paintMisspelled(rowIndex, startScreenY, cache, text, hangingIndentWidth)
+	e.paintMarks(rowIndex, startScreenY, cache, text, hangingIndentWidth)
 	if hl := e.meta.HighlightLayer.Peek(highlight.LayerCursor); hl != nil {
 		for _, sp := range hl.SpansStartingOnRow(rowIndex) {
-			cell, ok := cellAt(cache, sp, rowIndex)
+			cell, ok := cellAt(cache, text, sp, rowIndex)
 			if !ok {
 				continue
 			}
@@ -224,13 +224,13 @@ func (e *Editorleaf) paintRowOverlays(rowIndex, startScreenY int, cache []layout
 // cells: the last one set in theme.ColorLastMark, the others in
 // theme.ColorMark. Only the spans of this row are looked at (they are sorted,
 // see refreshMarkHighlights).
-func (e *Editorleaf) paintMarks(rowIndex, startScreenY int, cache []layoutCell, hangingIndentWidth int) {
+func (e *Editorleaf) paintMarks(rowIndex, startScreenY int, cache []layoutCell, text []byte, hangingIndentWidth int) {
 	hl := e.meta.HighlightLayer.Peek(highlight.LayerMark)
 	if hl == nil {
 		return
 	}
 	for _, sp := range hl.SpansStartingOnRow(rowIndex) {
-		cell, ok := cellAt(cache, sp, rowIndex)
+		cell, ok := cellAt(cache, text, sp, rowIndex)
 		if !ok {
 			continue
 		}
@@ -244,8 +244,9 @@ func (e *Editorleaf) paintMarks(rowIndex, startScreenY int, cache []layoutCell, 
 }
 
 // cellAt returns the cell the span starts at, if the span is on the row and
-// the position is the start of a character of the row as it is now.
-func cellAt(cache []layoutCell, sp *highlight.Span, rowIndex int) (locale.Cell, bool) {
+// the position is the start of a character of the row as it is now. text is
+// the row the cache was laid out from (RowLayout.Text).
+func cellAt(cache []layoutCell, text []byte, sp *highlight.Span, rowIndex int) (locale.Cell, bool) {
 	if sp.Start.RowIndex != rowIndex {
 		return locale.Cell{}, false
 	}
@@ -253,14 +254,15 @@ func cellAt(cache []layoutCell, sp *highlight.Span, rowIndex int) (locale.Cell, 
 	if p < 0 || p >= len(cache) || cache[p].size == 0 {
 		return locale.Cell{}, false // the row is shorter now, or p is not the start of a character
 	}
-	return cache[p].cell(), true
+	return cache[p].cell(text, p), true
 }
 
 // trailingWhitespaceStart returns the byte position where the spaces and
-// tabs at the end of the row begin, or -1. The LF/EOF cell at the end of the
-// cache is not looked at. Positions without a cell (the continuation bytes
-// of a multi-byte character) have Size 0 and are skipped.
-func trailingWhitespaceStart(cache []layoutCell) int {
+// tabs at the end of the row begin, or -1. text is the row the cache was laid
+// out from. The LF/EOF cell at the end of the cache is not looked at.
+// Positions without a cell (the continuation bytes of a multi-byte character)
+// have Size 0 and are skipped.
+func trailingWhitespaceStart(cache []layoutCell, text []byte) int {
 	start := -1
 	for p := 0; p < len(cache)-1; {
 		cell := cache[p]
@@ -268,7 +270,7 @@ func trailingWhitespaceStart(cache []layoutCell) int {
 			p++
 			continue
 		}
-		if cell.ch == ' ' || locale.CharClass(cell.class)&locale.TAB != 0 {
+		if (p < len(text) && text[p] == ' ') || locale.CharClass(cell.class)&locale.TAB != 0 {
 			if start < 0 {
 				start = p
 			}
@@ -342,7 +344,7 @@ func underlined(style tcell.Style) tcell.Style {
 // paintMisspelled underlines the misspelled words (highlight.LayerSpell) on
 // the row. Their ranges are dropped as soon as the row is edited (see
 // spell.entry.onChange), so a range is only seen on the text it was found in.
-func (e *Editorleaf) paintMisspelled(rowIndex, startScreenY int, cache []layoutCell, hangingIndentWidth int) {
+func (e *Editorleaf) paintMisspelled(rowIndex, startScreenY int, cache []layoutCell, text []byte, hangingIndentWidth int) {
 	hl := e.meta.HighlightLayer.Peek(highlight.LayerSpell)
 	if hl == nil {
 		return
@@ -350,7 +352,7 @@ func (e *Editorleaf) paintMisspelled(rowIndex, startScreenY int, cache []layoutC
 	// The spans are in ascending order: only those of the row are taken.
 	for _, sp := range hl.SpansStartingOnRow(rowIndex) {
 		for p := max(sp.Start.ColIndex, 0); p < sp.End.ColIndex && p < len(cache)-1; {
-			cell := cache[p].cell()
+			cell := cache[p].cell(text, p)
 			if cell.Size == 0 {
 				p++ // a continuation byte
 				continue
