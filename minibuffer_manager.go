@@ -34,6 +34,12 @@ type MinibufferManagerStruct struct {
 
 func (m *MinibufferManagerStruct) Start(session *Session, onComplete func(result keychord.KeyDispatchTransition)) {
 	m.clearUsage() // of the session that this one replaces
+	// A session that this one replaces without Close (the next of a row of
+	// questions) has ended too.
+	if old := m.session; old != nil && old != session {
+		old.deactivate()
+		old.release()
+	}
 	m.session = session
 	m.onComplete = onComplete
 	m.MinibufferResize(m.overlayRect)
@@ -69,7 +75,10 @@ func (m *MinibufferManagerStruct) clearUsage() {
 
 func (m *MinibufferManagerStruct) Cancel() {
 	m.clearUsage()
-	m.session.deactivate()
+	if m.session != nil {
+		m.session.deactivate()
+		m.session.release()
+	}
 	m.session = nil
 	m.active = false
 }

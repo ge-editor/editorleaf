@@ -191,3 +191,16 @@ func (s *Session) deactivate() {
 		f.Editor.Active(false)
 	}
 }
+
+// release frees the buffers of every editor of the session (see
+// releaseMinibuffer). The session is not used again after it: the minibuffer
+// manager calls it when the session ends.
+func (s *Session) release() {
+	if s.Fields == nil {
+		s.Editor.releaseMinibuffer()
+		return
+	}
+	for _, f := range s.Fields {
+		f.Editor.releaseMinibuffer()
+	}
+}

@@ -197,25 +197,11 @@ func (e *Editorleaf) format() {
 			return
 		}
 
-		// Everything is checked against the very rows the edits will be
-		// applied to before the first one is made.
-		edits, err := validateEdits(rowsOf(eb), res.Edits)
+		n, err := e.applyFormat(eb, res)
 		if err != nil {
 			echoError(fmt.Errorf("format: %w", err))
 			return
 		}
-
-		pos := e.meta.RowsPos
-		undo := eb.UndoAction
-		undo.BeginGroup() // one undo step, not joined with what was typed before
-
-		for j := len(edits) - 1; j >= 0; j-- { // bottom to top
-			ed := edits[j]
-			e.replaceRange(ed.Start, ed.End, ed.NewText)
-		}
-		undo.EndGroup() // one undo step for the whole formatting
-
-		e.SetRowsPos(cursorAfterFormat(pos, edits))
-		gecore.Echo.AddText(fmt.Sprintf("Formatted (%d edits)", len(edits)))
+		gecore.Echo.AddText(fmt.Sprintf("Formatted (%d edits)", n))
 	})
 }

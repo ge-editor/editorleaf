@@ -111,10 +111,7 @@ func (e *Editorleaf) SaveFileThen(done func()) {
 func (e *Editorleaf) saveFileCheckDisk(done func()) {
 	eb := e.editBuffer
 	if !eb.DiskDiffers() {
-		e.saveFileNow()
-		if done != nil {
-			done()
-		}
+		e.saveFileNow(done)
 		return
 	}
 
@@ -127,10 +124,7 @@ func (e *Editorleaf) saveFileCheckDisk(done func()) {
 	AskAnswer(prompt, YesNo, func(a locale.Answer) {
 		switch a {
 		case locale.AnswerYes:
-			e.saveFileNow()
-			if done != nil {
-				done()
-			}
+			e.saveFileNow(done)
 		case locale.AnswerNo:
 			gecore.Echo.AddText("Not saved: " + base + " was changed on disk (ESC x reload-file reads it)").
 				WithStyle(theme.ColorEchoYellow)
@@ -138,14 +132,24 @@ func (e *Editorleaf) saveFileCheckDisk(done func()) {
 	})
 }
 
-// If the file does not exist, a backup error will occur
-func (e *Editorleaf) saveFileNow() {
-	backupMessage, err := saveEditBuffer(e.editBuffer)
-	if err != nil {
-		gecore.Echo.AddText(err.Error() + backupMessage)
-		return
-	}
-	gecore.Echo.AddText("Wrote " + e.editBuffer.GetPath() + backupMessage)
+// saveFileNow saves the buffer of the pane, formatted first by the language
+// server where its mode asks for it (formatBeforeSave, format_on_save.go),
+// and calls done after the save, also when it failed. done is not called
+// when a save of the buffer is waiting for the language server already.
+// If the file does not exist, a backup error will occur.
+func (e *Editorleaf) saveFileNow(done func()) {
+	eb := e.editBuffer // the pane may show another buffer when the server answers
+	e.formatBeforeSave(func(note string) {
+		backupMessage, err := saveEditBuffer(eb)
+		if err != nil {
+			gecore.Echo.AddText(err.Error() + backupMessage + note)
+		} else {
+			gecore.Echo.AddText("Wrote " + eb.GetPath() + backupMessage + note)
+		}
+		if done != nil {
+			done()
+		}
+	})
 }
 
 // saveEditBuffer saves eb as C-x C-s does: a backup of the file on disk
