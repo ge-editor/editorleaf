@@ -47,6 +47,13 @@ func (b *BoundariesArray) applyChange(c editbuffer.Change) {
 
 	case editbuffer.ChangeInsert:
 		start := c.Start.RowIndex
+		if c.NewEnd.RowIndex == start {
+			// Inside one row: its layout is kept for a partial layout
+			// (layout_reuse.go).
+			b.noteRowEdit(start, c.Start.ColIndex, c.Start.ColIndex, c.NewEnd.ColIndex)
+			return
+		}
+		b.reuse = nil
 		b.ClearRow(start)
 		if added := c.NewEnd.RowIndex - start; added > 0 && start+1 < len(b.rows) {
 			// Only rows that are cached have to move; beyond the cache
@@ -56,6 +63,11 @@ func (b *BoundariesArray) applyChange(c editbuffer.Change) {
 
 	case editbuffer.ChangeDelete:
 		start := c.Start.RowIndex
+		if c.OldEnd.RowIndex == start {
+			b.noteRowEdit(start, c.Start.ColIndex, c.OldEnd.ColIndex, c.Start.ColIndex)
+			return
+		}
+		b.reuse = nil
 		b.ClearRow(start)
 		if removed := c.OldEnd.RowIndex - start; removed > 0 && start+1 < len(b.rows) {
 			_ = b.Delete(start+1, removed) // clipped to the cache

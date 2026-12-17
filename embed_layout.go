@@ -101,6 +101,23 @@ func (e *Editorleaf) ToggleEmbedDisplay() {
 // embedChanged makes the pane draw itself again (paneState).
 func (e *Editorleaf) embedChanged() { e.embedGen++ }
 
+// embedKey is what embedSpec depends on besides the row: a row that is no
+// reference for one key may be one for another (embedStale).
+type embedKey struct {
+	source bool
+	mode   Mode
+	name   string
+	usable bool
+}
+
+func (e *Editorleaf) embedKey() embedKey {
+	k := embedKey{source: e.embedSource, mode: e.mode, usable: e.editBuffer != nil && e.meta != nil}
+	if e.editBuffer != nil {
+		k.name = e.modeName()
+	}
+	return k
+}
+
 // embedSpec returns the reference to a content that the row is, when the
 // view shows the contents inline.
 func (e *Editorleaf) embedSpec(row []byte) (embed.Spec, bool) {
@@ -389,9 +406,20 @@ func (e *Editorleaf) setEmbedCell(x, y int, primary rune, combining []rune, styl
 // laid out as it should be now: it became a block, or stopped being one, or
 // its block changed (the image file, the size of the view, the scale).
 func (e *Editorleaf) embedStale(rowIndex int, row *RowLayout, text []byte) bool {
+	// Whether a row is a reference depends on its text and on the view
+	// state of embedKey only (embedSpec): a row found to be none is not
+	// looked at again, which matters for a very long row, looked at for
+	// each of its screen rows (a draw asks NeedsCompute for each).
+	key := e.embedKey()
+	if row.Embed == nil && row.plainFor != nil && *row.plainFor == key {
+		return false
+	}
 	want := e.embedBlock(rowIndex, text)
 	switch {
 	case want == nil:
+		if row.Embed == nil {
+			row.plainFor = &key
+		}
 		return row.Embed != nil
 	case row.Embed == nil:
 		return true

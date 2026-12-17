@@ -88,14 +88,7 @@ func (s *sink) install(spans []highlight.Span) {
 		s.target.Highlights(s.priority).Clear()
 		return
 	}
-	templates := make([]*highlight.SpanTemplate, len(spans))
-	for i := range spans {
-		sp := spans[i]
-		sp.Priority = s.priority
-		var st highlight.SpanTemplate = &sp
-		templates[i] = &st
-	}
-	s.target.Highlights(s.priority).SetSpans(templates)
+	s.target.Highlights(s.priority).SetSpans(highlight.Templates(spans, s.priority))
 }
 
 // entry is the diagnostic state of one EditBuffer.
@@ -104,6 +97,7 @@ type entry struct {
 	sinks []*sink
 	items []Item           // sorted by Start, then severity
 	spans []highlight.Span // items flattened for drawing
+	stale bool             // spans are older than items (onChange; Flush)
 
 	// removeListener unregisters the change listener that keeps items on
 	// their text while the buffer is edited (see onChange). It exists only
@@ -167,7 +161,11 @@ func Subscribe(eb *editbuffer.EditBuffer, target *highlight.HighlightsLayer, pri
 	} else {
 		s = &sink{target: target, priority: priority, refs: 1}
 		e.sinks = append(e.sinks, s)
-		s.install(e.spans) // replays the current spans; clears stale ones if none
+		if e.stale {
+			e.publish() // the edits not published yet (Flush), this sink too
+		} else {
+			s.install(e.spans) // replays the current spans; clears stale ones if none
+		}
 	}
 
 	var once sync.Once
@@ -218,13 +216,39 @@ func SetFrom(eb *editbuffer.EditBuffer, producer string, items []Item) {
 		}
 		return int(a.Severity) - int(b.Severity)
 	})
-	e.spans = spansOf(e.items)
 	version.Add(1)
+	e.publish()
+	e.syncListener()
+}
 
+// publish puts the spans of the items in every sink. The registry is locked.
+func (e *entry) publish() {
+	e.spans = spansOf(e.items)
+	e.stale = false
 	for _, s := range e.sinks {
 		s.install(e.spans)
 	}
-	e.syncListener()
+}
+
+// pending are the entries whose spans are older than their items: an edit
+// moves the items at once (onChange) but their spans are made and installed
+// once for all the edits of a command, by Flush before a draw. A command
+// that makes thousands of edits (a replace of all the matches) would
+// otherwise make and install all the spans for each. Guarded by registry.
+var pending []*entry
+
+// Flush puts in the layers the diagnostics moved by the edits since the last
+// Flush. The editor calls it before it draws; it costs nothing when no edit
+// was made.
+func Flush() {
+	registry.Lock()
+	defer registry.Unlock()
+	for _, e := range pending {
+		if e.stale && registry.entries[e.eb] == e {
+			e.publish()
+		}
+	}
+	pending = nil
 }
 
 // Items returns the diagnostics of eb, sorted by position. The caller must
@@ -439,10 +463,10 @@ func (e *entry) onChange(c editbuffer.Change) {
 	} else {
 		e.items = shiftItems(e.items, c)
 	}
-	e.spans = spansOf(e.items)
 	version.Add(1)
-	for _, s := range e.sinks {
-		s.install(e.spans)
+	if !e.stale {
+		e.stale = true
+		pending = append(pending, e)
 	}
 	e.syncListener()
 }

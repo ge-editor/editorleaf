@@ -254,7 +254,8 @@ func TestDiagnosticsFollowEdits(t *testing.T) {
 	eb.RemoveRegion(editbuffer.RowsPos{RowIndex: 0, ColIndex: 0}, editbuffer.RowsPos{RowIndex: 1, ColIndex: 0})
 	check("delete newline", seg{0, 8, 0, 15}, seg{1, 0, 1, 6})
 
-	// The layer follows too.
+	// The layer follows too, before a draw (Flush).
+	Flush()
 	if layer.SpanLength(highlight.LayerDiagnostic) != 2 {
 		t.Fatalf("layer has %d spans", layer.SpanLength(highlight.LayerDiagnostic))
 	}
@@ -301,6 +302,7 @@ func TestResetClearsAndStopsListening(t *testing.T) {
 	}
 
 	eb.SetBytesArray([][]byte{[]byte("new text")})
+	Flush()
 	if len(Items(eb)) != 0 || layer.SpanLength(highlight.LayerDiagnostic) != 0 {
 		t.Fatal("a reset of the text must clear the diagnostics")
 	}
@@ -351,5 +353,35 @@ func TestVersion(t *testing.T) {
 	Release(eb)
 	if Version() == v {
 		t.Error("Release did not change the version")
+	}
+}
+
+// The spans are made once for all the edits made before a draw (Flush), and
+// a sink that subscribes in between gets the moved ones.
+func TestEditsArePublishedOncePerFlush(t *testing.T) {
+	eb := loaded(t, "abc def")
+	defer Release(eb)
+	layer := highlight.NewHighlightsLayer()
+	defer Subscribe(eb, layer, highlight.LayerDiagnostic)()
+	Set(eb, []Item{item(0, 4, 0, 7, Error, "e")})
+
+	hl := layer.Peek(highlight.LayerDiagnostic)
+	v := hl.Version()
+	for i := 0; i < 100; i++ {
+		eb.InsertRegion(0, 0, editbuffer.Rows_{editbuffer.Row_("x")})
+	}
+	if hl.Version() != v {
+		t.Fatal("the layer changed before Flush")
+	}
+
+	other := highlight.NewHighlightsLayer()
+	defer Subscribe(eb, other, highlight.LayerDiagnostic)()
+	if sp := (*other.GetSpanTemplate(highlight.LayerDiagnostic, 0)).GetSpan(); sp.Start.ColIndex != 104 {
+		t.Fatalf("new sink: span starts at %v, want column 104", sp.Start)
+	}
+
+	Flush()
+	if sp := (*layer.GetSpanTemplate(highlight.LayerDiagnostic, 0)).GetSpan(); sp.Start.ColIndex != 104 || sp.End.ColIndex != 107 {
+		t.Fatalf("span = %v..%v", sp.Start, sp.End)
 	}
 }

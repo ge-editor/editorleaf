@@ -278,6 +278,10 @@ func (u *UndoStack) clearRedo() {
 		return
 	}
 
+	// Clear the discarded slots first: reslicing alone would leave them in
+	// the backing array, keeping their rows alive until a later push
+	// overwrites them.
+	clear(u.stack[u.index:])
 	u.stack = u.stack[:u.index]
 
 	if u.saveMark > u.index {

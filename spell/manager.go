@@ -75,6 +75,7 @@ type entry struct {
 	removeListener func()
 	gen            int // the last edit; a timer of an older one does nothing
 	closed         bool
+	stale          bool // the layers are older than rows (onChange; Flush)
 }
 
 // state is what is known of a buffer: its sinks (which may be there before
@@ -272,8 +273,34 @@ func (e *entry) onChange(c editbuffer.Change) {
 		}
 	}
 
-	e.publish()
+	// The words are put in the layers once for all the edits of a command,
+	// before the draw (Flush): a command that makes thousands of edits
+	// would otherwise list and compare all the words for each.
+	if !e.stale {
+		e.stale = true
+		registry.Lock()
+		pending = append(pending, e)
+		registry.Unlock()
+	}
 	e.schedule(e.opts.Delay)
+}
+
+// pending are the entries whose layers are older than their rows (onChange).
+// Guarded by registry.
+var pending []*entry
+
+// Flush puts in the layers what the edits since the last Flush changed. The
+// editor calls it before it draws; it costs nothing when no edit was made.
+func Flush() {
+	registry.Lock()
+	list := pending
+	pending = nil
+	registry.Unlock()
+	for _, e := range list {
+		if e.stale && !e.closed {
+			e.publish()
+		}
+	}
 }
 
 // schedule starts a check after delay. A later edit makes an earlier timer
@@ -387,6 +414,7 @@ func (e *entry) flat() []wordPos {
 
 // publish replaces the spans of every sink that differs from the words.
 func (e *entry) publish() {
+	e.stale = false
 	words := e.flat()
 
 	registry.Lock()
@@ -415,19 +443,17 @@ func install(s *sink, words []wordPos) {
 		return
 	}
 
-	spans := make([]*highlight.SpanTemplate, 0, len(words))
-	for _, w := range words {
-		sp := &highlight.Span{
+	spans := make([]highlight.Span, len(words))
+	for i, w := range words {
+		spans[i] = highlight.Span{
 			Start:         editbuffer.RowsPos{RowIndex: w.row, ColIndex: w.start},
 			End:           editbuffer.RowsPos{RowIndex: w.row, ColIndex: w.end},
 			Color:         Style,
 			ColorIfActive: Style,
-			Priority:      highlight.LayerSpell,
 		}
-		var t highlight.SpanTemplate = sp
-		spans = append(spans, &t)
 	}
-	h.SetSpans(spans) // the whole slice at once: the draw goroutine never sees it half filled
+	// The whole slice at once: the draw goroutine never sees it half filled.
+	h.SetSpans(highlight.Templates(spans, highlight.LayerSpell))
 }
 
 func sameWords(h *highlight.Highlights, words []wordPos) bool {

@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/ge-editor/editorleaf/editbuffer"
@@ -56,6 +57,11 @@ type Worker struct {
 	// Rather than guessing, the worker clears the highlight layer and
 	// waits for the next ChangeReset, which resnapshots from scratch.
 	desynced bool
+
+	// reparse is set when a BatchEditor has edits that no Reparse has
+	// completed yet (it was cancelled by a newer change): the next batch
+	// reparses even if it brings no change.
+	reparse bool
 }
 
 // newWorker builds a Worker for e's buffer. It is not running yet: the
@@ -188,6 +194,7 @@ func (w *Worker) run() {
 			w.src = []byte(snapshot.JoinString([]byte{'\n'}))
 			w.desynced = false
 			w.fullParse = false
+			w.reparse = false
 
 			w.parser.Parse(ctx, w.src)
 			canceled := ctx.Err() != nil
@@ -204,7 +211,14 @@ func (w *Worker) run() {
 			continue
 		}
 
-		if w.desynced || (len(changes) == 0 && !w.fullParse) {
+		if w.desynced || (len(changes) == 0 && !w.fullParse && !w.reparse) {
+			finish()
+			continue
+		}
+
+		// --- Batch: every change is an edit, then one parse ---
+		if be, isBatch := w.parser.(BatchEditor); isBatch {
+			w.runBatch(ctx, be, changes)
 			finish()
 			continue
 		}
@@ -254,6 +268,52 @@ func (w *Worker) run() {
 	}
 }
 
+// runBatch applies changes to li/src and records each on the parser's tree
+// (ApplyEdit), then parses once (Reparse). None of the changes is given
+// back to pending: recording an edit is cheap and is never interrupted, so a
+// newer change can only cancel the parse, and the next batch parses again
+// (w.reparse).
+func (w *Worker) runBatch(ctx context.Context, be BatchEditor, changes []editbuffer.Change) {
+	for _, c := range changes {
+		e, ok := w.li.Apply(c)
+		if !ok {
+			w.desync()
+			return
+		}
+		w.src = spliceInPlace(w.src, e.StartByte, e.OldEndByte, c.TextLF())
+		if !w.fullParse {
+			be.ApplyEdit(toSyntaxEdit(e))
+			w.reparse = true
+		}
+	}
+
+	if w.fullParse {
+		// The parser's tree is stale (a reset Parse was cancelled).
+		w.parser.Parse(ctx, w.src)
+		if ctx.Err() != nil {
+			return
+		}
+		w.fullParse, w.reparse = false, false
+	} else {
+		be.Reparse(ctx, w.src)
+		if ctx.Err() != nil {
+			return
+		}
+		w.reparse = false
+	}
+	w.publish()
+}
+
+// desync marks li/src as no longer describing the buffer and clears the
+// highlighting of the now-wrong tree (see the desynced field).
+func (w *Worker) desync() {
+	w.desynced = true
+	w.dispatchUI(func() {
+		w.out.setSpans(w, nil)
+		w.out.setOutline(w, nil)
+	})
+}
+
 // requeue puts changes that were taken from pending but not applied back at
 // the front of the pending list, preserving order.
 func (w *Worker) requeue(rest []editbuffer.Change) {
@@ -281,12 +341,7 @@ func (w *Worker) requeue(rest []editbuffer.Change) {
 func (w *Worker) applyChange(ctx context.Context, c editbuffer.Change) bool {
 	e, ok := w.li.Apply(c)
 	if !ok {
-		w.desynced = true
-		// avoid showing highlighting for a now-wrong tree
-		w.dispatchUI(func() {
-			w.out.setSpans(w, nil)
-			w.out.setOutline(w, nil)
-		})
+		w.desync() // avoid showing highlighting for a now-wrong tree
 		return false
 	}
 
@@ -338,6 +393,22 @@ func toSyntaxEdit(e editbuffer.Edit) Edit {
 		OldEndRow: e.OldEndPoint.Row, OldEndCol: e.OldEndPoint.Column,
 		NewEndRow: e.NewEndPoint.Row, NewEndCol: e.NewEndPoint.Column,
 	}
+}
+
+// spliceInPlace replaces src[startByte:oldEndByte] with repl in src itself
+// and returns it (with a new backing array only when it must grow). Only
+// the batch path uses it: a BatchEditor reads src during Reparse only and
+// keeps no reference to it, so src can be reused, and a burst of changes
+// moves the text in memory instead of allocating a copy of it per change.
+func spliceInPlace(src []byte, startByte, oldEndByte int, repl []byte) []byte {
+	n := len(src)
+	delta := len(repl) - (oldEndByte - startByte)
+	if delta > 0 {
+		src = slices.Grow(src, delta)[:n+delta]
+	}
+	copy(src[startByte+len(repl):], src[oldEndByte:n]) // the tail (memmove)
+	copy(src[startByte:], repl)
+	return src[:n+delta]
 }
 
 // spliceBytes returns a new slice equal to

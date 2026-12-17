@@ -42,6 +42,17 @@ type Boundary struct {
 
 	// TotalCellWidth includes tab expansion width.
 	TotalCellWidth int
+
+	// Reset is set on a boundary made at a breakpoint: the logical row
+	// after it is laid out from a clean state (no previous characters, no
+	// breakpoint), so the layout of the rest of the row depends only on its
+	// bytes and on ResumeTotal. A partial layout of an edited row
+	// (layout_reuse.go) starts and ends only at such boundaries.
+	Reset bool
+
+	// ResumeTotal is the width the tab stops are counted from at the start
+	// of the logical row after a Reset boundary.
+	ResumeTotal int
 }
 
 // Clear resets the Boundary to its zero state.
@@ -117,6 +128,13 @@ type RowLayout struct {
 	// Embed is the block of an embedded content the row is shown as
 	// (embed_layout.go), nil for a row of text.
 	Embed *embedLayout
+
+	// plainFor is set when the row's text was found to be no reference to
+	// an embedded content, for the view state it was looked at in
+	// (embedStale): the row is not looked at again while that state stays.
+	// Set and clearRowLayout drop it with the rest of the layout, so it
+	// never outlives the text it was found for.
+	plainFor *embedKey
 }
 
 // --------------------
@@ -128,6 +146,12 @@ type RowLayout struct {
 type BoundariesArray struct {
 	editor *Editorleaf
 	rows   []RowLayout
+
+	// reuse is the layout of the row last edited, kept for laying it out
+	// again partially (layout_reuse.go); scratch is the array that a
+	// partial layout keeps cells aside in, kept for the next one.
+	reuse   *layoutReuse
+	scratch []layoutCell
 }
 
 // NewBoundariesArray creates a new BoundariesArray.
@@ -221,6 +245,7 @@ func (b *BoundariesArray) Insert(rowIndex, count int) {
 	}
 
 	b.rows = slices.Insert(b.rows, rowIndex, make([]RowLayout, count)...)
+	b.reuse = nil // the rows moved
 }
 
 // Delete removes count rows starting from rowIndex.
@@ -236,6 +261,7 @@ func (b *BoundariesArray) Delete(rowIndex, count int) error {
 	}
 
 	b.rows = slices.Delete(b.rows, rowIndex, rowIndex+count)
+	b.reuse = nil // the rows moved
 	return nil
 }
 
@@ -246,10 +272,18 @@ func (b *BoundariesArray) ClearAll() {
 	// old (stale) layouts back to life.
 	clear(b.rows)
 	b.rows = b.rows[:0]
+	b.reuse, b.scratch = nil, nil
 }
 
 // Clear clears the cached layout information for the specified row.
 func (b *BoundariesArray) ClearRow(rowIndex int) {
+	if r := b.reuse; r != nil && r.row == rowIndex {
+		b.reuse = nil // the layout of the row changes for another reason
+	}
+	b.clearRowLayout(rowIndex)
+}
+
+func (b *BoundariesArray) clearRowLayout(rowIndex int) {
 	if len(b.rows) <= rowIndex {
 		return
 	}

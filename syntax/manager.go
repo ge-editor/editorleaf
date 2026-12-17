@@ -44,14 +44,7 @@ func (s *sink) install(spans []highlight.Span) {
 
 	// Build the whole slice first and swap it in at once: the draw goroutine
 	// reads the layer concurrently and must never see it half filled.
-	templates := make([]*highlight.SpanTemplate, len(spans))
-	for i := range spans {
-		sp := spans[i]
-		sp.Priority = s.priority
-		var st highlight.SpanTemplate = &sp
-		templates[i] = &st
-	}
-	s.target.Highlights(s.priority).SetSpans(templates)
+	s.target.Highlights(s.priority).SetSpans(highlight.Templates(spans, s.priority))
 }
 
 // entry is the syntax state of one EditBuffer.

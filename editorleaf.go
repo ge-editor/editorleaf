@@ -13,8 +13,10 @@ import (
 	"github.com/gdamore/tcell/v3"
 
 	"github.com/ge-editor/editorleaf/buffer"
+	"github.com/ge-editor/editorleaf/diagnostic"
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/editorleaf/highlight"
+	"github.com/ge-editor/editorleaf/spell"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/define"
 	"github.com/ge-editor/gecore/graphics"
@@ -318,6 +320,11 @@ func (e *Editorleaf) Resize(viewArea screen.Rect) {
 }
 
 func (e *Editorleaf) Draw(ctx context.Context) bool {
+	// The spell and diagnostic layers follow the edits once per command,
+	// here (before anything is read from them).
+	spell.Flush()
+	diagnostic.Flush()
+
 	// A pane of the tree whose cells are still on the screen and that would
 	// draw the same thing again is left as it is (see pane_redraw.go).
 	inTree := e.mode == ModeEditor
@@ -380,6 +387,18 @@ func (e *Editorleaf) Kill(leaf tree.Leaf, isActive bool) tree.Leaf {
 		return true
 	})
 
+	// The "unnamed" buffer the panes go to when there is no other one is
+	// made before anything is closed: if it cannot be made, nothing is (a
+	// pane must not be left showing a buffer that was released).
+	var fresh *editbuffer.EditBuffer
+	if len(toReplace) > 0 && bufferToGoBackTo(w, killTargetBuf) == nil {
+		var err error
+		if fresh, err = BufferSets.NewUnnamed(); err != nil {
+			gecore.Echo.AddText(err.Error())
+			return leaf
+		}
+	}
+
 	// Save the view state (cursor position, folds) of the file being closed.
 	if BufferSets.BufferSet(killTargetBuf) != nil {
 		saveStateIfFile(killTargetBuf, e.meta)
@@ -398,16 +417,16 @@ func (e *Editorleaf) Kill(leaf tree.Leaf, isActive bool) tree.Leaf {
 	}
 	forgetBufferInWorkspace(w, killTargetBuf)
 
-	var fresh *editbuffer.EditBuffer // the "unnamed" of this workspace, made when needed
 	for _, le := range toReplace {
 		next := bufferToGoBackTo(w, killTargetBuf)
 		if next == nil {
-			if fresh == nil {
-				var err error
-				if fresh, err = BufferSets.NewUnnamed(); err != nil {
-					gecore.Echo.AddText(err.Error())
-					return leaf
-				}
+			next = fresh // made above when there was no buffer to go back to
+		}
+		if next == nil { // not expected: the buffer found above is still open
+			var err error
+			if fresh, err = BufferSets.NewUnnamed(); err != nil {
+				gecore.Echo.AddText(err.Error())
+				return leaf
 			}
 			next = fresh
 		}
@@ -1183,6 +1202,16 @@ func (e *Editorleaf) drawLineWithCompute(
 		return e.layoutEmbedRow(startScreenY, rowIndex, cursorLogicalCY, isDraw, []byte(rowSnapshot), rowIndex == rowsLen-1, b)
 	}
 
+	// An edit inside this row kept its old layout (layout_reuse.go): the
+	// row is laid out partially, without drawing, and then drawn from the
+	// cache like a row that needed no layout.
+	if isDraw && e.bsArray.hasReuse(rowIndex) {
+		if _, canceled := e.drawLineWithCompute(ctx, 0, rowIndex, -1, false); canceled {
+			return -1, true
+		}
+		return e.drawLine(ctx, startScreenY, rowIndex, cursorLogicalCY)
+	}
+
 	var breakpoint Boundary
 	lines := vLines{
 		r:          &rowSnapshot,
@@ -1196,14 +1225,29 @@ func (e *Editorleaf) drawLineWithCompute(
 	bo := []Boundary{}
 	startLogicalRowByteIndex := 0 // Byte index where the logical row starts
 
-	runeWidth := make([]layoutCell, rowBytes)
-
 	// The concealed parts of the row take no cell (conceal.go).
 	concealRanges := e.concealRanges(rowIndex, []byte(rowSnapshot))
 
 	// Hanging indentation
 	indentWidth, bulletWidth, _ := e.detectHangingIndent(rowIndex)
 	hangingIndentWidth := indentWidth + bulletWidth
+
+	// A partial layout (layout_reuse.go) starts at a Reset boundary of the
+	// old layout, with its logical rows and cells before it.
+	startPos := 0
+	var runeWidth []layoutCell
+	rs := e.bsArray.takeResume(rowIndex, rowBytes, contentWidth, hangingIndentWidth, len(concealRanges) > 0)
+	if rs != nil {
+		runeWidth, bo = rs.cells, rs.prefix
+		startPos, startLogicalRowByteIndex = rs.startByte, rs.startByte
+		totalCellWidthForTab = rs.total
+		sy = startScreenY + len(bo)
+		if len(bo) > 0 {
+			sx = hangingIndentWidth
+		}
+	} else {
+		runeWidth = make([]layoutCell, rowBytes)
+	}
 
 	//
 	cursorLineY := -1
@@ -1223,7 +1267,8 @@ func (e *Editorleaf) drawLineWithCompute(
 	}
 
 	checked := 0
-	for bytePosOfRow := 0; bytePosOfRow < rowBytes; {
+layout:
+	for bytePosOfRow := startPos; bytePosOfRow < rowBytes; {
 		if checked++; checked%drawCancelCheckInterval == 1 && ctx.Err() != nil {
 			e.bsArray.ClearRow(rowIndex)
 			return -1, true // canceled
@@ -1244,6 +1289,11 @@ func (e *Editorleaf) drawLineWithCompute(
 		}
 		currentCell.Width = utils.RuneWidth(currentCell.Ch)
 		currentCell.Class = e.locale.GetCharClass(currentCell.Ch)
+		if rs != nil {
+			// The array holds the old cells: its continuation bytes must be
+			// empty, as in a new array.
+			clear(runeWidth[bytePosOfRow:min(bytePosOfRow+currentCell.Size, rowBytes)])
+		}
 
 		// Highlight Style
 		// Special char width
@@ -1440,6 +1490,15 @@ func (e *Editorleaf) drawLineWithCompute(
 				// finder starts its search again by itself (a position before
 				// the previous one).
 
+				// The next logical row starts from a clean state.
+				bo[len(bo)-1].Reset = true
+				bo[len(bo)-1].ResumeTotal = totalCellWidthForTab
+				// A partial layout ends where the old layout wrapped too.
+				if rs != nil && rs.splice(&bo, bytePosOfRow, totalCellWidthForTab, e.editBuffer.GetTabWidth(), rowSnapshot) {
+					sy = startScreenY + len(bo)
+					break layout
+				}
+
 				// Fill Hanging Indent Width
 				if isDraw && wrapped && hangingIndentWidth > 0 {
 					e.fillInEditArea(screen.Rect{X: 0, Y: sy, // required
@@ -1503,6 +1562,8 @@ func (e *Editorleaf) drawLineWithCompute(
 		bytePosOfRow += currentCell.Size
 
 	} // for
+
+	e.bsArray.finish(rs)
 
 	// Line number
 	if isDraw && e.mode != ModeMinibuffer {

@@ -56,3 +56,25 @@ func (s *Span) GetSpan() *Span { return s }
 type SpanTemplate interface {
 	GetSpan() *Span
 }
+
+// Templates returns spans as the templates SetSpans takes, each with the
+// priority priority. The spans are copied into one array that the templates
+// point into: three allocations however many spans there are, where one Span
+// and one template each would make two per span (a parse of a large file
+// publishes hundreds of thousands). Like every published span, they must not
+// be changed afterwards.
+func Templates(spans []Span, priority int) []*SpanTemplate {
+	if len(spans) == 0 {
+		return nil
+	}
+	copied := make([]Span, len(spans))
+	boxed := make([]SpanTemplate, len(spans))
+	templates := make([]*SpanTemplate, len(spans))
+	for i := range spans {
+		copied[i] = spans[i]
+		copied[i].Priority = priority
+		boxed[i] = &copied[i]
+		templates[i] = &boxed[i]
+	}
+	return templates
+}

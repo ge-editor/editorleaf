@@ -70,11 +70,9 @@ func NewSession(
 	bind(km, editor)
 	editor.SetKeyDispatcher(km)
 	editor.Active(true)
-	// Not have parent leaf
+	// Not have parent leaf. The LeafType has its context already (it is
+	// made once, with it: LeafTypesStruct.Register).
 	editor.parentLeafType = tree.LeafTypes.GetDefaultLeafType()
-	editor.parentLeafType.SetCtx(&tree.LeafContext{
-		CancelManager: tree.ECM,
-	})
 
 	return &Session{
 		Editor:      editor,

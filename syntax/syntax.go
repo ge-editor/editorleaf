@@ -53,6 +53,25 @@ type Parser interface {
 	Close()
 }
 
+// BatchEditor is implemented by a Parser that can take several edits before
+// it parses again (tree-sitter can: Tree.Edit for each edit, then one
+// incremental parse). The Worker then gives a batch of changes (a burst from
+// Replace All, a rename, a reformat applied as edits, fast typing) to
+// ApplyEdit one by one and parses once with Reparse, instead of parsing the
+// whole text again and walking the whole tree for every change.
+//
+// A Parser without it gets one Edit per change.
+type BatchEditor interface {
+	// ApplyEdit records one edit on the current tree, without parsing.
+	ApplyEdit(e Edit)
+
+	// Reparse parses src, the source after every edit given to ApplyEdit
+	// since the last parse, using the edited tree, and rebuilds the spans.
+	// ctx is cancelled as for Parse; a cancelled Reparse keeps the edited
+	// tree, and the next Reparse (after the next edits) starts from it.
+	Reparse(ctx context.Context, src []byte)
+}
+
 // Scope is one syntactic region (a function, a type, a Markdown section, ...)
 // whose first row is worth keeping on screen while the cursor is inside it
 // (Sticky Scroll). Rows are buffer row indexes (editbuffer.RowsPos.RowIndex),

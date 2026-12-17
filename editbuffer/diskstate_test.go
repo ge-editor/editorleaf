@@ -232,3 +232,30 @@ func TestDiskWatchOff(t *testing.T) {
 		t.Error("watched again: the deletion is not told")
 	}
 }
+
+// The stat made without the UI locked (FileGone) is not used for a buffer
+// whose path changed in between.
+func TestApplyDeletionProbe(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	writeAt(t, path, "one\n", time.Now().Add(-time.Hour))
+	eb := NewEditBuffer(nil)
+	eb.UndoAction = NewUndoStack()
+	eb.SetPath(path)
+	if err := eb.Load(); err != nil {
+		t.Fatal(err)
+	}
+	probe := eb.DeletionProbePath()
+	if probe != path {
+		t.Fatalf("probe path = %q", probe)
+	}
+	os.Remove(path)
+	gone := FileGone(probe)
+	if !gone {
+		t.Fatal("FileGone: the file is there")
+	}
+	eb.SetPath(filepath.Join(dir, "b.txt")) // saved under another name meanwhile
+	if eb.ApplyDeletionProbe(probe, gone) {
+		t.Fatal("a look at the old path was used")
+	}
+}

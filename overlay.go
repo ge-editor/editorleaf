@@ -263,21 +263,20 @@ func cellAt(cache []layoutCell, text []byte, sp *highlight.Span, rowIndex int) (
 // Positions without a cell (the continuation bytes of a multi-byte character)
 // have Size 0 and are skipped.
 func trailingWhitespaceStart(cache []layoutCell, text []byte) int {
+	// From the end back, so that a long row costs no more than its spaces
+	// and tabs at the end: the bytes after the first one of a character
+	// have a size of 0.
 	start := -1
-	for p := 0; p < len(cache)-1; {
+	for p := len(cache) - 2; p >= 0; p-- {
 		cell := cache[p]
 		if cell.size == 0 {
-			p++
 			continue
 		}
 		if (p < len(text) && text[p] == ' ') || locale.CharClass(cell.class)&locale.TAB != 0 {
-			if start < 0 {
-				start = p
-			}
-		} else {
-			start = -1
+			start = p
+			continue
 		}
-		p += int(cell.size)
+		break
 	}
 	return start
 }

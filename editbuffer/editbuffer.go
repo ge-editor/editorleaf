@@ -119,11 +119,8 @@ func (eb *EditBuffer) init() {
 		eb.path = ""
 	}
 
-	dir := ""
-	dir, eb.base = filepath.Split(eb.path)
+	_, eb.base = filepath.Split(eb.path)
 	eb.SetDispPath()
-
-	dir = utils.LastPartOfPath(dir)
 
 	eb.ext = filepath.Ext(eb.path)
 }
@@ -329,8 +326,9 @@ func (eb *EditBuffer) Save() (Result, error) {
 		return result, err
 	}
 
-	// TODO: preserve the original file permissions
-	if err := os.WriteFile(eb.path, sourceBytes, 0644); err != nil {
+	// Written through a temporary file, so that a failed write leaves the
+	// file as it was (save_file.go); its permissions are kept.
+	if err := writeFileSafely(eb.path, sourceBytes); err != nil {
 		return result, err
 	}
 

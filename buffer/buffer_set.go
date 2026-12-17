@@ -29,8 +29,21 @@ func (bs *bufferSet) GetMetas() []*Meta {
 	return bs.metas
 }
 
-// PushMeta stacks m as the most recently used meta.
+// maxMetas is how many views of a buffer PushMeta keeps. Two panes that show
+// the buffer (after a split) and both go to another one push two, and
+// showing it again pops one: without a limit the views that are never popped
+// pile up, each with its folds and the layer it shares (the spans of the
+// syntax, the search and the marks), until the buffer is killed.
+const maxMetas = 8
+
+// PushMeta stacks m as the most recently used meta. Beyond maxMetas the
+// oldest one is forgotten.
 func (bs *bufferSet) PushMeta(m *Meta) {
+	if n := len(bs.metas); n >= maxMetas {
+		drop := n - maxMetas + 1
+		clear(bs.metas[:drop]) // nothing keeps them alive in the array
+		bs.metas = append(bs.metas[:0], bs.metas[drop:]...)
+	}
 	bs.metas = append(bs.metas, m)
 }
 

@@ -50,14 +50,60 @@ func ActiveFileChangedOnDisk() bool {
 // disk (editbuffer.RefreshDeleted), and reports whether one of them was
 // deleted or came back since the last look: the mode lines that show it must
 // be drawn again. One stat per buffer read from a file. Call it with the UI
-// locked.
+// locked; DeletionProbes does the same with the stats made without it.
 func RefreshDeletedFiles() bool {
+	probes := DeletionProbes()
+	probes.Stat()
+	return probes.Apply()
+}
+
+// DeletionProbe is the look RefreshDeletedFiles makes at the file of one
+// buffer.
+type DeletionProbe struct {
+	eb   *editbuffer.EditBuffer
+	path string
+	gone bool
+}
+
+// DeletionProbeList is the looks to make at the files of the buffers, in three
+// steps: DeletionProbes and Apply with the UI locked, Stat without (it may be
+// slow, on a network file system, and touches no buffer).
+type DeletionProbeList []DeletionProbe
+
+// DeletionProbes lists the files to look at. Call it with the UI locked.
+func DeletionProbes() DeletionProbeList {
 	if BufferSets == nil {
-		return false
+		return nil
 	}
-	changed := false
+	var ps DeletionProbeList
 	for _, bs := range *BufferSets {
-		if bs != nil && bs.EditBuffer != nil && bs.RefreshDeleted() {
+		if bs == nil || bs.EditBuffer == nil {
+			continue
+		}
+		if p := bs.EditBuffer.DeletionProbePath(); p != "" {
+			ps = append(ps, DeletionProbe{eb: bs.EditBuffer, path: p})
+		}
+	}
+	return ps
+}
+
+// Stat looks at the files. It may be called without the UI locked.
+func (ps DeletionProbeList) Stat() {
+	for i := range ps {
+		ps[i].gone = editbuffer.FileGone(ps[i].path)
+	}
+}
+
+// Apply gives the buffers what Stat found, and reports whether a mode line
+// must be drawn again, as RefreshDeletedFiles does. The buffers that were
+// killed meanwhile are skipped. Call it with the UI locked.
+func (ps DeletionProbeList) Apply() bool {
+	changed := false
+	for _, p := range ps {
+		if BufferSets.BufferSet(p.eb) == nil {
+			continue
+		}
+		if p.eb.ApplyDeletionProbe(p.path, p.gone) {
 			changed = true
 		}
 	}

@@ -157,11 +157,39 @@ func (eb *EditBuffer) RefreshDeleted() bool {
 }
 
 func (eb *EditBuffer) refreshDeleted(now time.Time) bool {
-	gone := false
-	if eb.disk.known && eb.path != "" {
-		_, err := os.Stat(eb.path)
-		gone = errors.Is(err, fs.ErrNotExist)
+	path := eb.DeletionProbePath()
+	return eb.applyGone(path != "" && FileGone(path), now)
+}
+
+// DeletionProbePath is the path RefreshDeleted would look at, "" when there
+// is none (no file was read or written). With FileGone and ApplyDeletionProbe
+// the look can be made without the UI locked: the stat of a file on a slow
+// file system (sshfs, NFS) must not hold the keys.
+func (eb *EditBuffer) DeletionProbePath() string {
+	if eb.disk.known {
+		return eb.path
 	}
+	return ""
+}
+
+// FileGone reports whether path is not on disk. It touches no buffer: it may
+// be called on any goroutine.
+func FileGone(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// ApplyDeletionProbe is RefreshDeleted with the stat made already: gone is
+// FileGone of path, which DeletionProbePath gave. A result for another path
+// (the buffer was saved under another name since) is not used.
+func (eb *EditBuffer) ApplyDeletionProbe(path string, gone bool) bool {
+	if path != eb.DeletionProbePath() {
+		return false
+	}
+	return eb.applyGone(path != "" && gone, time.Now())
+}
+
+func (eb *EditBuffer) applyGone(gone bool, now time.Time) bool {
 	if !gone {
 		eb.disk.missing = time.Time{}
 		if !eb.disk.deleted {

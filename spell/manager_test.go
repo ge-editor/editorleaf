@@ -114,7 +114,9 @@ func (h *harness) pump() {
 	}
 }
 
+// words returns the words of the layer as a draw sees them (Flush first).
 func (h *harness) words() []wordPos {
+	Flush()
 	hl := h.layer.Peek(highlight.LayerSpell)
 	var out []wordPos
 	for i, n := 0, hl.SpansLength(); i < n; i++ {
@@ -375,5 +377,29 @@ func TestTakeStartIsOnceForABuffer(t *testing.T) {
 	Release(eb)
 	if !TakeStart(eb) {
 		t.Fatal("a buffer that was released starts again")
+	}
+}
+
+// The words are put in the layer once for all the edits made before a draw
+// (Flush), not once for each edit.
+func TestEditsArePublishedOncePerFlush(t *testing.T) {
+	h := newHarness(t, "teh cat\nrecieve it\n")
+	h.enable("Fundamental")
+	h.pump()
+	h.words()
+
+	hl := h.layer.Peek(highlight.LayerSpell)
+	v := hl.Version()
+	for i := 0; i < 100; i++ {
+		h.eb.InsertRegion(0, 0, editbuffer.Rows_{editbuffer.Row_(""), editbuffer.Row_("")})
+	}
+	if hl.Version() != v {
+		t.Fatal("the layer changed before Flush")
+	}
+	if got, want := h.words(), []wordPos{{101, 0, 7}}; !slices.Equal(got, want) {
+		t.Fatalf("after 100 newlines: %v, want %v", got, want)
+	}
+	if hl.Version() != v+1 {
+		t.Fatalf("the layer changed %d times, want 1", hl.Version()-v)
 	}
 }

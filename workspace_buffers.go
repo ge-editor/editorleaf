@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/ge-editor/editorleaf/buffer"
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore/tree"
 	"github.com/ge-editor/gecore/workspace"
@@ -17,6 +18,27 @@ import (
 // buffersOfWorkspace: the buffers shown in a workspace, the most recent first.
 // Only buffers that are still open are kept (see noteBufferShown).
 var buffersOfWorkspace = map[*workspace.Workspace][]*editbuffer.EditBuffer{}
+
+// The lists must not keep what is gone: a closed workspace is forgotten with
+// its list, and a killed buffer is taken out of every list (the list of a
+// workspace that is not used any more would otherwise keep it).
+func init() {
+	workspace.OnClose(func(w *workspace.Workspace) { delete(buffersOfWorkspace, w) })
+	buffer.OnRemove(forgetBufferInAllWorkspaces)
+}
+
+// forgetBufferInAllWorkspaces takes eb out of the lists of every workspace:
+// it is killed.
+func forgetBufferInAllWorkspaces(eb *editbuffer.EditBuffer) {
+	for w, list := range buffersOfWorkspace {
+		list = slices.DeleteFunc(list, func(x *editbuffer.EditBuffer) bool { return x == eb })
+		if len(list) == 0 {
+			delete(buffersOfWorkspace, w)
+			continue
+		}
+		buffersOfWorkspace[w] = list
+	}
+}
 
 // workspaceOfLeaf returns the workspace that has a pane showing l, or nil (the
 // minibuffer, a leaf that is closed).

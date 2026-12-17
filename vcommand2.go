@@ -469,7 +469,8 @@ func (e *Editorleaf) MoveCursorNextLine() {
 		return
 	}
 	col := e.verticalColumn()
-	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
+	var x int
+	y := e.meta.ScreenPos.Row
 
 	indexOfLogicalRow := 0
 
@@ -499,7 +500,8 @@ func (e *Editorleaf) MoveCursorPrevLine() {
 		return
 	}
 	col := e.verticalColumn()
-	x, y := e.meta.ScreenPos.Col, e.meta.ScreenPos.Row
+	var x int
+	y := e.meta.ScreenPos.Row
 
 	// What index number in logical row?
 	indexOfLogicalRow := e.bsArray.GetIndexOfLogicalRow(e.meta.RowsPos.RowIndex, e.meta.RowsPos.ColIndex)
