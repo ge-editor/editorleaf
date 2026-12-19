@@ -161,41 +161,38 @@ func bufferOfOtherWorkspace(w *workspace.Workspace, eb *editbuffer.EditBuffer) b
 	return false
 }
 
-// BufferSetsOf returns the open buffers the buffer list (C-x C-b) of e shows,
-// the most recently used first: those of the workspace of e, and those that
-// are of no workspace (read for an LSP rename, for example), so that every
-// buffer can be reached from some list. The buffers of the other workspaces
-// are not listed. Without a workspace all the buffers are.
-func BufferSetsOf(e *Editorleaf) buffer.BufferSets {
+// ListedBuffer is an open buffer for the buffer list (C-x C-b), with the
+// workspaces it is of (bufferOwners), in the order of workspace.All(). A
+// buffer of no workspace (read for an LSP rename, for example) has none.
+type ListedBuffer struct {
+	EditBuffer *editbuffer.EditBuffer
+	Workspaces []*workspace.Workspace
+}
+
+// ListBuffers returns all the open buffers, the most recently used first,
+// with their workspaces. The buffer list picks those of its scope.
+func ListBuffers() []ListedBuffer {
 	if BufferSets == nil {
 		return nil
 	}
-	w := closedWorkspaceOf(e)
-	if w == nil {
-		return slices.Clone(*BufferSets)
-	}
 	owners := bufferOwners()
-	mine := owners[w]
-	var out buffer.BufferSets
+	all := workspace.All()
+	out := make([]ListedBuffer, 0, len(*BufferSets))
 	for _, bs := range *BufferSets {
-		eb := bs.EditBuffer
-		if mine[eb] {
-			out = append(out, bs)
-			continue
-		}
-		ofOther := false
-		for other, set := range owners {
-			if other != w && set[eb] {
-				ofOther = true
-				break
+		lb := ListedBuffer{EditBuffer: bs.EditBuffer}
+		for _, w := range all {
+			if owners[w][bs.EditBuffer] {
+				lb.Workspaces = append(lb.Workspaces, w)
 			}
 		}
-		if !ofOther {
-			out = append(out, bs)
-		}
+		out = append(out, lb)
 	}
 	return out
 }
+
+// PaneWorkspace returns the workspace of the pane of e (the current one when
+// the pane has none, as for a minibuffer).
+func PaneWorkspace(e *Editorleaf) *workspace.Workspace { return closedWorkspaceOf(e) }
 
 // noteBufferIn records the buffer of e as one of w, after those that were
 // shown in w more recently.
@@ -349,36 +346,47 @@ func closedWorkspaceOf(e *Editorleaf) *workspace.Workspace {
 	return workspace.Current()
 }
 
-// ClosedBuffersOf returns the closed buffers of the workspace of e, the most
-// recently used first, without the files that the buffer list of e shows as
-// open (BufferSetsOf). A file that is open only in another workspace stays:
-// Enter shows its buffer in e.
-func ClosedBuffersOf(e *Editorleaf) []string {
-	w := closedWorkspaceOf(e)
-	if w == nil {
-		return nil
-	}
-	ensureClosedLoaded(w)
-	open := map[string]bool{}
-	for _, bs := range BufferSetsOf(e) {
-		if p := bs.GetPath(); p != "" {
-			open[closedKey(p)] = true
+// ListedClosed is a closed buffer for the buffer list: the file, and the
+// workspace whose list it is in.
+type ListedClosed struct {
+	Path      string
+	Workspace *workspace.Workspace
+}
+
+// ListClosedBuffers returns the closed buffers of ws, the lists one after the
+// other in the order of ws (each the most recently used first), without the
+// files of open (the open buffers the buffer list shows: a file open only in
+// a workspace out of the scope stays, and Enter shows its buffer). A file in
+// the lists of several of ws is listed once, with the first.
+func ListClosedBuffers(ws []*workspace.Workspace, open []*editbuffer.EditBuffer) []ListedClosed {
+	seen := map[string]bool{}
+	for _, eb := range open {
+		if p := eb.GetPath(); p != "" {
+			seen[closedKey(p)] = true
 		}
 	}
-	var out []string
-	for _, p := range closedOfWorkspace[w] {
-		if !open[closedKey(p)] {
-			out = append(out, p)
+	var out []ListedClosed
+	for _, w := range ws {
+		if w == nil {
+			continue
+		}
+		ensureClosedLoaded(w)
+		for _, p := range closedOfWorkspace[w] {
+			key := closedKey(p)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, ListedClosed{Path: p, Workspace: w})
 		}
 	}
 	return out
 }
 
-// RemoveClosedBuffer takes path out of the closed buffers of the workspace of
-// e, and writes the list at once so that it is not listed again even if ge
-// does not quit normally.
-func RemoveClosedBuffer(e *Editorleaf, path string) error {
-	w := closedWorkspaceOf(e)
+// RemoveClosedBuffer takes path out of the closed buffers of w, and writes
+// the list at once so that it is not listed again even if ge does not quit
+// normally.
+func RemoveClosedBuffer(w *workspace.Workspace, path string) error {
 	if w == nil {
 		return nil
 	}
@@ -386,10 +394,10 @@ func RemoveClosedBuffer(e *Editorleaf, path string) error {
 	return saveClosedBuffers(w)
 }
 
-// ClosedBufferStateMark is the mark of a closed buffer in the buffer list:
-// StateMarkClosed, StateMarkClosedReadonly, StateMarkClosedLocked or
-// editbuffer.StateMarkDeleted (the file is gone).
-func ClosedBufferStateMark(e *Editorleaf, path string) string {
+// ClosedBufferStateMark is the mark of a closed buffer of w in the buffer
+// list: StateMarkClosed, StateMarkClosedReadonly, StateMarkClosedLocked (in
+// w) or editbuffer.StateMarkDeleted (the file is gone).
+func ClosedBufferStateMark(w *workspace.Workspace, path string) string {
 	info, err := os.Stat(path)
 	switch {
 	case err != nil || !info.Mode().IsRegular():
@@ -397,7 +405,7 @@ func ClosedBufferStateMark(e *Editorleaf, path string) string {
 	case info.Mode().Perm()&0200 == 0:
 		return StateMarkClosedReadonly
 	}
-	if w := closedWorkspaceOf(e); w != nil && buffer.IsLockedInStore(w.ID, path) {
+	if w != nil && buffer.IsLockedInStore(w.ID, path) {
 		return StateMarkClosedLocked
 	}
 	return StateMarkClosed
