@@ -89,6 +89,12 @@ func init() {
 // restored layout makes its panes before the RootTree has its workspace, so
 // noteBufferShown did not see them. The first workspace also takes the files
 // of the command line.
+//
+// A new pane shows the most recently used buffer (newEditorLeaf), which is
+// often one of another workspace (a new workspace or RootTree, a restored
+// pane whose file is gone). Such a pane gets a new "unnamed" of w instead,
+// as a pane does when its last buffer is closed (Kill): the buffers of the
+// workspaces are not mixed.
 func noteBuffersOfRootTree(w *workspace.Workspace, rt *tree.RootTreeStruct) {
 	if w == nil || rt == nil || rt.Root == nil {
 		return
@@ -96,12 +102,99 @@ func noteBuffersOfRootTree(w *workspace.Workspace, rt *tree.RootTreeStruct) {
 	if startupOwner == nil && len(startupBuffers) > 0 {
 		startupOwner = w
 	}
+	var fresh *editbuffer.EditBuffer
 	rt.Root.ForEachLeaf(func(l tree.Leaf) bool {
-		if le, ok := l.(*Editorleaf); ok {
-			le.noteBufferIn(w)
+		le, ok := l.(*Editorleaf)
+		if !ok {
+			return true
 		}
+		if le.initialBuffer && BufferSets != nil && bufferOfOtherWorkspace(w, le.editBuffer) {
+			if fresh == nil {
+				var err error
+				if fresh, err = BufferSets.NewUnnamed(); err != nil {
+					gelog.Error("new unnamed buffer", "err", err)
+					fresh = nil
+				}
+			}
+			if fresh != nil {
+				// The view taken from the other buffer goes back to it.
+				if bs := BufferSets.BufferSet(le.editBuffer); bs != nil {
+					bs.PushMeta(le.meta)
+				}
+				le.setBuffer(fresh, BufferSets.GetMeta(fresh))
+			}
+		}
+		le.initialBuffer = false
+		le.noteBufferIn(w)
 		return true
 	})
+}
+
+// bufferOwners gives, for each workspace, the buffers that are of it: shown
+// in it (buffersOfWorkspace), shown in one of its panes, or the files of the
+// command line for the first workspace.
+func bufferOwners() map[*workspace.Workspace]map[*editbuffer.EditBuffer]bool {
+	owners := map[*workspace.Workspace]map[*editbuffer.EditBuffer]bool{}
+	for _, w := range workspace.All() {
+		set := map[*editbuffer.EditBuffer]bool{}
+		for _, eb := range buffersOfWorkspace[w] {
+			set[eb] = true
+		}
+		forEachEditorOfWorkspace(w, func(le *Editorleaf) { set[le.editBuffer] = true })
+		if w == startupOwner {
+			for eb := range startupBuffers {
+				set[eb] = true
+			}
+		}
+		owners[w] = set
+	}
+	return owners
+}
+
+// bufferOfOtherWorkspace tells whether eb is of a workspace other than w.
+func bufferOfOtherWorkspace(w *workspace.Workspace, eb *editbuffer.EditBuffer) bool {
+	for other, set := range bufferOwners() {
+		if other != w && set[eb] {
+			return true
+		}
+	}
+	return false
+}
+
+// BufferSetsOf returns the open buffers the buffer list (C-x C-b) of e shows,
+// the most recently used first: those of the workspace of e, and those that
+// are of no workspace (read for an LSP rename, for example), so that every
+// buffer can be reached from some list. The buffers of the other workspaces
+// are not listed. Without a workspace all the buffers are.
+func BufferSetsOf(e *Editorleaf) buffer.BufferSets {
+	if BufferSets == nil {
+		return nil
+	}
+	w := closedWorkspaceOf(e)
+	if w == nil {
+		return slices.Clone(*BufferSets)
+	}
+	owners := bufferOwners()
+	mine := owners[w]
+	var out buffer.BufferSets
+	for _, bs := range *BufferSets {
+		eb := bs.EditBuffer
+		if mine[eb] {
+			out = append(out, bs)
+			continue
+		}
+		ofOther := false
+		for other, set := range owners {
+			if other != w && set[eb] {
+				ofOther = true
+				break
+			}
+		}
+		if !ofOther {
+			out = append(out, bs)
+		}
+	}
+	return out
 }
 
 // noteBufferIn records the buffer of e as one of w, after those that were
@@ -257,16 +350,24 @@ func closedWorkspaceOf(e *Editorleaf) *workspace.Workspace {
 }
 
 // ClosedBuffersOf returns the closed buffers of the workspace of e, the most
-// recently used first, without the files that are open now.
+// recently used first, without the files that the buffer list of e shows as
+// open (BufferSetsOf). A file that is open only in another workspace stays:
+// Enter shows its buffer in e.
 func ClosedBuffersOf(e *Editorleaf) []string {
 	w := closedWorkspaceOf(e)
 	if w == nil {
 		return nil
 	}
 	ensureClosedLoaded(w)
+	open := map[string]bool{}
+	for _, bs := range BufferSetsOf(e) {
+		if p := bs.GetPath(); p != "" {
+			open[closedKey(p)] = true
+		}
+	}
 	var out []string
 	for _, p := range closedOfWorkspace[w] {
-		if BufferSets == nil || !BufferSets.Contains(p) {
+		if !open[closedKey(p)] {
 			out = append(out, p)
 		}
 	}

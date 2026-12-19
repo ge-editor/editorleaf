@@ -76,6 +76,8 @@ func newEditorLeaf() *Editorleaf {
 		meta:       (*BufferSets)[0].PopMeta(),
 		mode:       ModeEditor,
 		locale:     locale.New(),
+
+		initialBuffer: true,
 	}
 	e.bsArray = NewBoundariesArray(e)
 	e.InitTreesitter()
@@ -101,6 +103,12 @@ type Editorleaf struct {
 
 	editBuffer *editbuffer.EditBuffer
 	meta       *buffer.Meta
+
+	// initialBuffer is true while the pane shows the buffer newEditorLeaf
+	// gave it (the most recently used one, which may be of another
+	// workspace) and no buffer was chosen for it yet (setBuffer). See
+	// noteBuffersOfRootTree.
+	initialBuffer bool
 
 	mode Mode
 	// treesitter

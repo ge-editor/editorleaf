@@ -78,6 +78,7 @@ func (e *Editorleaf) InitTreesitter() {
 func (e *Editorleaf) setBuffer(eb *editbuffer.EditBuffer, m *buffer.Meta) {
 	e.WillCloseTreesitter()
 	e.editBuffer, e.meta = eb, m
+	e.initialBuffer = false
 	e.checkFoldsVersion()
 	e.startupFolds()
 	BufferSets.Touch(eb)
