@@ -1,0 +1,317 @@
+package editorleaf
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/ge-editor/editorleaf/buffer"
+	"github.com/ge-editor/editorleaf/editbuffer"
+	"github.com/ge-editor/gecore/tree"
+	"github.com/ge-editor/gecore/workspace"
+	"github.com/ge-editor/gelog"
+)
+
+// The closed buffers of a workspace are the files that were open in it but
+// not shown in any of its panes when it was left: ge quit, or the workspace
+// was closed. The panes that are shown come back with the layout of the
+// workspace; these would be lost. They are kept in closed-buffers.json
+// (buffer/closed_store.go) and the buffer list (C-x C-b) shows them after the
+// open buffers, to be opened again.
+//
+// The list of a workspace, the most recently used first, is what it had when
+// it was left last, then the entries of the times before that were not used
+// since. An entry goes away only when
+//   - its file is opened again (it is an open buffer then; when the workspace
+//     is left and it is not shown, it is a closed buffer again),
+//   - the user removes it from the buffer list (Delete, or Enter on a file
+//     that is gone), or
+//   - the buffer of the file is closed in the workspace (C-x k).
+//
+// Which buffers are of a workspace: those shown in it (buffersOfWorkspace,
+// noteBufferShown), and the files of the command line, which are made before
+// any workspace exists and belong to the first one. A buffer that was only
+// read (for an LSP rename, for example) and never shown is not kept.
+
+var (
+	// closedOfWorkspace is the list read from the file, less the entries
+	// that were opened or removed since. It is read when it is needed first
+	// (ensureClosedLoaded).
+	closedOfWorkspace = map[*workspace.Workspace][]string{}
+	closedLoaded      = map[*workspace.Workspace]bool{}
+
+	// startupBuffers are the buffers made before any workspace existed (the
+	// files of the command line); startupOwner is the first workspace, which
+	// they belong to.
+	startupBuffers = map[*editbuffer.EditBuffer]bool{}
+	startupOwner   *workspace.Workspace
+)
+
+// The marks of the closed buffers in the buffer list, of the width of a
+// StateMark. The second character is a blank: an open buffer always has "-"
+// or "*" there (but "DD").
+const (
+	// StateMarkClosed: a closed buffer whose file is there.
+	StateMarkClosed = editbuffer.StateMarkNone
+	// StateMarkClosedReadonly: the permission of the file is read-only.
+	StateMarkClosedReadonly = "% "
+	// StateMarkClosedLocked: the file is locked in the workspace (C-x C-q).
+	StateMarkClosedLocked = "R "
+	// A file that no longer exists has editbuffer.StateMarkDeleted ("DD").
+)
+
+func init() {
+	// Kept while the panes of the workspace are still there, so that what
+	// they show (kept by the layout) is told apart.
+	workspace.OnBeforeClose(func(w *workspace.Workspace) {
+		if err := saveClosedBuffers(w); err != nil {
+			gelog.Error("closed buffers: save", "workspace", w.Name, "err", err)
+		}
+	})
+	workspace.OnClose(func(w *workspace.Workspace) {
+		delete(closedOfWorkspace, w)
+		delete(closedLoaded, w)
+		if startupOwner == w {
+			startupOwner = nil
+			clear(startupBuffers)
+		}
+	})
+	workspace.OnAttach(noteBuffersOfRootTree)
+	buffer.OnAppend(func(eb *editbuffer.EditBuffer) {
+		if len(workspace.All()) == 0 {
+			startupBuffers[eb] = true
+		}
+	})
+	buffer.OnRemove(func(eb *editbuffer.EditBuffer) { delete(startupBuffers, eb) })
+}
+
+// noteBuffersOfRootTree records the buffers of the panes of rt in w: a
+// restored layout makes its panes before the RootTree has its workspace, so
+// noteBufferShown did not see them. The first workspace also takes the files
+// of the command line.
+func noteBuffersOfRootTree(w *workspace.Workspace, rt *tree.RootTreeStruct) {
+	if w == nil || rt == nil || rt.Root == nil {
+		return
+	}
+	if startupOwner == nil && len(startupBuffers) > 0 {
+		startupOwner = w
+	}
+	rt.Root.ForEachLeaf(func(l tree.Leaf) bool {
+		if le, ok := l.(*Editorleaf); ok {
+			le.noteBufferIn(w)
+		}
+		return true
+	})
+}
+
+// noteBufferIn records the buffer of e as one of w, after those that were
+// shown in w more recently.
+func (e *Editorleaf) noteBufferIn(w *workspace.Workspace) {
+	eb := e.editBuffer
+	if BufferSets == nil || BufferSets.BufferSet(eb) == nil {
+		return
+	}
+	if !slices.Contains(buffersOfWorkspace[w], eb) {
+		buffersOfWorkspace[w] = append(buffersOfWorkspace[w], eb)
+	}
+	forgetClosedPath(w, eb.GetPath(), false)
+}
+
+// closedKey is the name of path in the lists: absolute, with the symbolic
+// links resolved, so that a file opened through a link is the same file.
+func closedKey(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+// isRegularFile tells whether path is a file on disk ("unnamed", "*stdin*"
+// and a new file that was never saved are not).
+func isRegularFile(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// ensureClosedLoaded reads the list of w from the file once.
+func ensureClosedLoaded(w *workspace.Workspace) {
+	if w == nil || closedLoaded[w] {
+		return
+	}
+	closedLoaded[w] = true
+	files, err := buffer.LoadClosedBuffers(w.ID)
+	if err != nil {
+		gelog.Warn("closed buffers: load", "workspace", w.Name, "err", err)
+	}
+	closedOfWorkspace[w] = files
+}
+
+// forgetClosedPath takes path out of the list of w. With load false a list
+// that was not read yet is left alone (it is read and filtered when it is
+// needed: an open buffer is never listed as closed).
+func forgetClosedPath(w *workspace.Workspace, path string, load bool) {
+	if w == nil || path == "" {
+		return
+	}
+	if load {
+		ensureClosedLoaded(w)
+	}
+	list := closedOfWorkspace[w]
+	if len(list) == 0 {
+		return
+	}
+	key := closedKey(path)
+	closedOfWorkspace[w] = slices.DeleteFunc(list, func(p string) bool { return closedKey(p) == key })
+}
+
+// closedListOnLeave is the list of w as it is written: the buffers of w that
+// are open and not shown in a pane of w (the most recently shown first), then
+// the list read from the file. The files that are gone stay (see the top of
+// this file).
+func closedListOnLeave(w *workspace.Workspace) []string {
+	ensureClosedLoaded(w)
+
+	shown := map[*editbuffer.EditBuffer]bool{}
+	shownKeys := map[string]bool{}
+	forEachEditorOfWorkspace(w, func(le *Editorleaf) {
+		shown[le.editBuffer] = true
+		if p := le.editBuffer.GetPath(); p != "" {
+			shownKeys[closedKey(p)] = true
+		}
+	})
+
+	var out []string
+	seen := map[string]bool{}
+	add := func(path string) {
+		key := closedKey(path)
+		if seen[key] || shownKeys[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, path)
+	}
+	addOpen := func(eb *editbuffer.EditBuffer) {
+		if shown[eb] || BufferSets == nil || BufferSets.BufferSet(eb) == nil {
+			return
+		}
+		if p := eb.GetPath(); isRegularFile(p) {
+			add(p)
+		}
+	}
+
+	for _, eb := range buffersOfWorkspace[w] {
+		addOpen(eb)
+	}
+	if w == startupOwner && BufferSets != nil {
+		for _, bs := range *BufferSets { // the most recently used first
+			if startupBuffers[bs.EditBuffer] {
+				addOpen(bs.EditBuffer)
+			}
+		}
+	}
+	for _, p := range closedOfWorkspace[w] {
+		add(p)
+	}
+	return out
+}
+
+// saveClosedBuffers writes the lists of ws (closedListOnLeave).
+func saveClosedBuffers(ws ...*workspace.Workspace) error {
+	lists := make([]buffer.ClosedBuffers, 0, len(ws))
+	for _, w := range ws {
+		if w == nil || w.ID == "" {
+			continue
+		}
+		lists = append(lists, buffer.ClosedBuffers{
+			LockWorkspace: lockWorkspaceFrom(w),
+			Files:         closedListOnLeave(w),
+		})
+	}
+	if len(lists) == 0 {
+		return nil
+	}
+	return buffer.UpdateClosedBuffers(lists, openLockWorkspace)
+}
+
+// SaveClosedBuffers writes the closed buffers of all the workspaces. ge calls
+// it when it quits, while the panes are still there and after the files of
+// the workspaces were decided.
+func SaveClosedBuffers() error {
+	return saveClosedBuffers(workspace.All()...)
+}
+
+// closedWorkspaceOf is the workspace whose closed buffers e lists: the
+// workspace of its pane, or the current one.
+func closedWorkspaceOf(e *Editorleaf) *workspace.Workspace {
+	if w := workspaceOfLeaf(e); w != nil {
+		return w
+	}
+	return workspace.Current()
+}
+
+// ClosedBuffersOf returns the closed buffers of the workspace of e, the most
+// recently used first, without the files that are open now.
+func ClosedBuffersOf(e *Editorleaf) []string {
+	w := closedWorkspaceOf(e)
+	if w == nil {
+		return nil
+	}
+	ensureClosedLoaded(w)
+	var out []string
+	for _, p := range closedOfWorkspace[w] {
+		if BufferSets == nil || !BufferSets.Contains(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// RemoveClosedBuffer takes path out of the closed buffers of the workspace of
+// e, and writes the list at once so that it is not listed again even if ge
+// does not quit normally.
+func RemoveClosedBuffer(e *Editorleaf, path string) error {
+	w := closedWorkspaceOf(e)
+	if w == nil {
+		return nil
+	}
+	forgetClosedPath(w, path, true)
+	return saveClosedBuffers(w)
+}
+
+// ClosedBufferStateMark is the mark of a closed buffer in the buffer list:
+// StateMarkClosed, StateMarkClosedReadonly, StateMarkClosedLocked or
+// editbuffer.StateMarkDeleted (the file is gone).
+func ClosedBufferStateMark(e *Editorleaf, path string) string {
+	info, err := os.Stat(path)
+	switch {
+	case err != nil || !info.Mode().IsRegular():
+		return editbuffer.StateMarkDeleted
+	case info.Mode().Perm()&0200 == 0:
+		return StateMarkClosedReadonly
+	}
+	if w := closedWorkspaceOf(e); w != nil && buffer.IsLockedInStore(w.ID, path) {
+		return StateMarkClosedLocked
+	}
+	return StateMarkClosed
+}
+
+// SwitchToBuffer shows eb, an open buffer, in e (as OpenFile does for a
+// path). It does nothing when e shows it already or when it is not open.
+func (e *Editorleaf) SwitchToBuffer(eb *editbuffer.EditBuffer) {
+	if eb == nil || eb == e.editBuffer || BufferSets == nil || BufferSets.BufferSet(eb) == nil {
+		return
+	}
+	if bs := BufferSets.BufferSet(e.editBuffer); bs != nil {
+		bs.PushMeta(e.meta)
+	}
+	old := e.editBuffer
+	e.setBuffer(eb, BufferSets.GetMeta(eb))
+	releaseUnusedUnnamed(old)
+}
