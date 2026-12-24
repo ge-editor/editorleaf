@@ -190,8 +190,8 @@ type Editorleaf struct {
 	// read by the draw goroutine, so it is accessed with sync/atomic.
 	multiHideCursor int32
 
-	// caseSel is the case-select mode of this editor (see case_select.go).
-	caseSel caseSelection
+	// toggle is the toggle mode ([F4]) of this editor (see toggle.go).
+	toggle toggleState
 
 	locale locale.Locale // Locale interface
 
@@ -1011,7 +1011,7 @@ func (e *Editorleaf) drawEditorleaf(ctx context.Context) bool {
 	for i := 0; i < Lcy; i++ {
 		e.meta.ModelineCx += e.bsArray.Boundary(e.meta.RowsPos.RowIndex, i).LogicalRowWidth
 	}
-	e.drawModeline()
+	e.drawModeline(isAll)
 
 	return false
 }

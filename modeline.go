@@ -29,7 +29,22 @@ func (e *Editorleaf) modelineWorkspaceName() string {
 	return wsName + "]"
 }
 
-func (e *Editorleaf) drawModeline() {
+// modelinePosition is the scroll position on the mode line: "All" when every
+// row of the buffer is shown (as Emacs), else the position of the cursor row.
+func (e *Editorleaf) modelinePosition(allShown bool) string {
+	if allShown {
+		return "All"
+	}
+	percent := 100
+	if b := e.RowsLength() - 1; b > 0 {
+		percent = e.meta.RowsPos.RowIndex * 100 / b
+	}
+	return fmt.Sprintf("L%d%%", percent)
+}
+
+// drawModeline draws the mode line. allShown is true when the draw showed all
+// the rows of the buffer.
+func (e *Editorleaf) drawModeline(allShown bool) {
 	if e.mode != ModeEditor {
 		return
 	}
@@ -77,13 +92,8 @@ func (e *Editorleaf) drawModeline() {
 	draw(s, style)
 
 	// Cursor position
-	percent := 100
-	b := e.RowsLength() - 1
-	if b > 0 {
-		percent = e.meta.RowsPos.RowIndex * 100 / b
-	}
-	s = fmt.Sprintf(" L%d%% (%d,%d)",
-		percent,
+	s = fmt.Sprintf(" %s (%d,%d)",
+		e.modelinePosition(allShown),
 		e.meta.RowsPos.RowIndex+1, e.meta.ModelineCx)
 	draw(s, style)
 

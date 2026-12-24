@@ -145,3 +145,24 @@ func TestGuessTargetWord(t *testing.T) {
 		}
 	}
 }
+
+// Shift+F4 goes back through the same cycle that F4 goes forward through.
+func TestStepCaseTextBackward(t *testing.T) {
+	text, cur := "foo_bar", int(CaseSnake)
+
+	fwd, fc, ok := stepCaseText(text, cur, +1)
+	if !ok {
+		t.Fatal("no forward step")
+	}
+
+	back, bc, ok := stepCaseText(fwd, fc, -1)
+	if !ok || back != text || bc != cur {
+		t.Errorf("back from %q = %q (%d), want %q (%d)", fwd, back, bc, text, cur)
+	}
+
+	// From the first step, back goes to the last one.
+	last, lc, ok := stepCaseText(text, cur, -1)
+	if !ok || last != "FooBar" || lc != int(CaseUpperCamel) {
+		t.Errorf("back from the first = %q (%d), want FooBar", last, lc)
+	}
+}

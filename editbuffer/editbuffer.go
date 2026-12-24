@@ -366,13 +366,42 @@ func (eb *EditBuffer) SetPath(path string) {
 		}
 	}()
 
+	eb.setPathNames(path)
+	// The state recorded for the old path means nothing for the new one (an
+	// existing file was already confirmed to be overwritten by Save as).
+	eb.recordDisk()
+}
+
+func (eb *EditBuffer) setPathNames(path string) {
 	eb.path = path
 	eb.base = filepath.Base(path)
 	eb.ext = filepath.Ext(path)
 	eb.SetDispPath()
-	// The state recorded for the old path means nothing for the new one (an
-	// existing file was already confirmed to be overwritten by Save as).
-	eb.recordDisk()
+}
+
+// SetRenamedPath gives the buffer the path its file was renamed to on disk.
+// Unlike SetPath (Save as) the file is still the one the buffer was read
+// from, so what is known of it stays: a change made by another program
+// before the rename is still reported.
+//
+// The language mode follows the new name (a.txt renamed to a.go), unless the
+// user chose another mode than that of the old name.
+func (eb *EditBuffer) SetRenamedPath(path string) {
+	if path == eb.path {
+		return
+	}
+	newMode := eb.langMode
+	if eb.langMode == lang.Modes.GetMode(eb.path) {
+		newMode = lang.Modes.GetMode(path)
+	}
+	modeChanged := newMode != eb.langMode
+
+	eb.setPathNames(path)
+	eb.langMode = newMode // before the listeners: they look at both
+	eb.emitPath()
+	if modeChanged {
+		eb.emitLangMode()
+	}
 }
 
 func (eb *EditBuffer) SetDispPath() {

@@ -22,6 +22,11 @@ type Command struct {
 	// Complete, if set, lists the candidates for the argument typed after
 	// the command name (see excommand.ArgCompleter).
 	Complete func(input string) []string
+
+	// Default, if set, gives the argument written into the input after the
+	// command name when ESC x goes on to the argument (see
+	// excommand.ArgDefaulter). "" is no default.
+	Default func() string
 }
 
 func (c *Command) Name() string        { return c.CommandName }
@@ -33,6 +38,14 @@ func (c *Command) CompleteArgs(input string) []string {
 		return nil
 	}
 	return c.Complete(input)
+}
+
+// DefaultArg implements excommand.ArgDefaulter.
+func (c *Command) DefaultArg() string {
+	if c.Default == nil {
+		return ""
+	}
+	return c.Default()
 }
 
 func (c *Command) Execute(ctx context.Context, args []string) (bool, error) {

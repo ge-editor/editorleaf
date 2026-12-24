@@ -170,7 +170,11 @@ func UpdateClosedBuffers(lists []ClosedBuffers, current func(id string) (LockWor
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	return writeClosedStore(out)
+}
 
+// writeClosedStore writes the lists. The caller holds closedStoreMu.
+func writeClosedStore(out closedStore) error {
 	file, err := ClosedBuffersFile()
 	if err != nil {
 		return err

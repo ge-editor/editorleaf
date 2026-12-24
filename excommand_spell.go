@@ -16,7 +16,9 @@ import (
 //	ESC x spell                  turn the check of the buffer on or off
 //	ESC x spell-correct WORD     replace the misspelled word at the cursor
 //	                             (Tab lists the suggestions)
-//	ESC x spell-add              put the word at the cursor in the personal dictionary
+//	ESC x spell-add WORD         put WORD in the personal dictionary
+//	                             (the misspelled word at the cursor is put in
+//	                             the input, to be edited or taken by Enter)
 //	ESC x spell-ignore           accept the word at the cursor until the check is turned off
 //	ESC x spell-identifiers      also check the names of variables, functions and types (toggle)
 
@@ -197,15 +199,39 @@ func (e *Editorleaf) spellCorrectCommand() *Command {
 	return cmd
 }
 
-// spellAddCommand is the ESC x "spell-add" command.
+// spellAddCommand is the ESC x "spell-add" command: "spell-add WORD" puts
+// WORD in the personal dictionary. ESC x puts the misspelled word at the
+// cursor in the input ("spell-add WORD") as its default argument; Enter adds
+// the word of the input, edited or not.
 func (e *Editorleaf) spellAddCommand() *Command {
 	cmd := &Command{
 		CommandName:        "spell-add",
-		CommandDescription: "Put the word at the cursor in the personal dictionary",
+		CommandDescription: "Put a word in the personal dictionary",
+	}
+	// No Complete: the popup stays empty, so Enter takes the input as it is.
+	cmd.Default = func() string {
+		if e.meta == nil || !spell.Enabled(e.editBuffer) {
+			return ""
+		}
+		word, _, ok := spell.WordAt(e.editBuffer, e.meta.RowsPos)
+		if !ok {
+			return ""
+		}
+		return word
 	}
 	cmd.Run = func(ctx context.Context, args []string) (bool, error) {
-		word, _, _, ok := e.misspelledAtCursor()
-		if !ok {
+		word := strings.TrimSpace(commandText(args, cmd.CommandName))
+		if word == "" {
+			gecore.Echo.AddText("Usage: spell-add WORD").WithStyle(theme.ColorEchoYellow)
+			return true, nil
+		}
+		if !spell.Enabled(e.editBuffer) {
+			// spell.Add does nothing then: the word would not be saved.
+			gecore.Echo.AddText("The spell check is off: ESC x spell").WithStyle(theme.ColorEchoYellow)
+			return true, nil
+		}
+		if strings.ContainsAny(word, " \t\r\n") {
+			gecore.Echo.AddText("One word only: spell-add WORD").WithStyle(theme.ColorEchoRed)
 			return true, nil
 		}
 		if err := spell.Add(e.editBuffer, word); err != nil {

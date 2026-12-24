@@ -467,7 +467,13 @@ func caseCandidates(prefix string, words []string, suffix string, cycle []Case) 
 }
 
 // nextCaseText converts text to the case after cur and returns the new text
-// and that case.
+// and that case (stepCaseText with dir +1).
+func nextCaseText(text string, cur int) (out string, next int, ok bool) {
+	return stepCaseText(text, cur, +1)
+}
+
+// stepCaseText converts text to the case after cur (dir +1) or before it
+// (dir -1) and returns the new text and that case.
 //
 // cur is the case text is known to be in (-1 if unknown). It is kept by the
 // caller and handed back, because guessing it from the text is ambiguous: "foo"
@@ -478,7 +484,7 @@ func caseCandidates(prefix string, words []string, suffix string, cycle []Case) 
 // A step that gives the text itself is skipped, and at most one turn of the
 // cycle is made, so there is no endless loop: ok is false when no step gives
 // another text (or text cannot be converted), and nothing should be changed.
-func nextCaseText(text string, cur int) (out string, next int, ok bool) {
+func stepCaseText(text string, cur, dir int) (out string, next int, ok bool) {
 	prefix, core, suffix := splitCaseAffixes(text)
 	if core == "" || !isCaseConvertible(core) {
 		return "", cur, false
@@ -514,9 +520,18 @@ func nextCaseText(text string, cur int) (out string, next int, ok bool) {
 		}
 	}
 
-	// pos is -1 when the text is in no step: start at the first one.
-	for k := 1; k <= len(steps); k++ {
-		st := steps[(pos+k)%len(steps)]
+	if dir < 0 {
+		dir = -1
+		if pos < 0 {
+			pos = 0 // the text is in no step: start at the last one
+		}
+	} else {
+		dir = 1 // pos -1: start at the first one
+	}
+
+	n := len(steps)
+	for k := 1; k <= n; k++ {
+		st := steps[((pos+dir*k)%n+n)%n]
 		if st.text != text {
 			return st.text, int(st.c), true
 		}

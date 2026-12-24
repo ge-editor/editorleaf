@@ -227,7 +227,11 @@ func SetLockedInStore(ws LockWorkspace, path string, locked bool, current func(i
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	return writeReadonlyStore(out)
+}
 
+// writeReadonlyStore writes the list. The caller holds readonlyCache.
+func writeReadonlyStore(out readonlyStore) error {
 	file, err := ReadonlyStoreFile()
 	if err != nil {
 		return err
