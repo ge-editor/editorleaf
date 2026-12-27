@@ -7,8 +7,8 @@ import (
 	"github.com/ge-editor/gecore"
 )
 
-// Commands for the keys Alt+] (bracket), Alt+; (comment) and Alt+o (URL), so
-// that they can be run by name too (ESC x).
+// Commands for the keys Alt+] (bracket), Alt+; (comment) and C-c C-o (URL),
+// so that they can be run by name too (ESC x).
 
 func (e *Editorleaf) gotoBracketCommand() *Command {
 	return &Command{

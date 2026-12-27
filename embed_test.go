@@ -751,7 +751,7 @@ func TestEmbedStatusAlt(t *testing.T) {
 	}
 }
 
-// Alt+o on an image opens its file with its application, not in a buffer.
+// C-c C-o on an image opens its file with its application, not in a buffer.
 func TestEmbedOpenExternally(t *testing.T) {
 	dir := t.TempDir()
 	writePNG(t, filepath.Join(dir, "img.png"), 100, 60)

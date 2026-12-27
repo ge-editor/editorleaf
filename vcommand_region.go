@@ -176,7 +176,7 @@ func (e *Editorleaf) wordMoveTarget(forward bool) editbuffer.RowsPos {
 }
 
 // DeleteWordForward deletes from the cursor to where Shift+Right would
-// move it (Shift+Delete).
+// move it (Alt+Delete).
 func (e *Editorleaf) DeleteWordForward() {
 	start := e.meta.RowsPos
 	stop := e.wordMoveTarget(true)
@@ -184,7 +184,7 @@ func (e *Editorleaf) DeleteWordForward() {
 }
 
 // DeleteWordBackward deletes from where Shift+Left would move the cursor
-// to the cursor (Shift+Backspace).
+// to the cursor (Alt+Backspace).
 func (e *Editorleaf) DeleteWordBackward() {
 	stop := e.meta.RowsPos
 	start := e.wordMoveTarget(false)
