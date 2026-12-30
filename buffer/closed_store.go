@@ -26,11 +26,10 @@
 // and the path are written for the person who reads the file, and are brought
 // up to date whenever the list is written.
 //
-// The list of a workspace is replaced as a whole (UpdateClosedBuffers); the
-// lists of the other workspaces, also those of workspaces that are not open in
-// this process, are kept. The file is read again before it is written, and is
-// written atomically. Two processes changing it at the very same moment may
-// lose one of the two changes.
+// The file is shared by the running ge. EditClosedBuffers changes the lists as
+// they are in the file at that time, while the lock of the state directory is
+// held; the lists of the other workspaces, also those of workspaces that are
+// not open in this process, are kept. The file is written atomically.
 
 package buffer
 
@@ -43,6 +42,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ge-editor/gecore/filestore"
 	"github.com/ge-editor/gecore/state"
 )
 
@@ -71,8 +71,16 @@ type closedStore struct {
 	Workspaces []ClosedBuffers `json:"workspaces"`
 }
 
-// closedStoreMu serializes the reads and writes of this process.
+// closedStoreMu serializes the reads and writes of this process, and guards
+// closedCache.
 var closedStoreMu sync.Mutex
+
+// closedCache is the file as it was read last (for LoadClosedBuffers).
+var closedCache struct {
+	store closedStore
+	path  string
+	stamp filestore.Stamp
+}
 
 // readClosedStore reads the file. A missing file, and a file of another
 // version, are an empty list.
@@ -103,11 +111,19 @@ func readClosedStore() (closedStore, error) {
 func LoadClosedBuffers(id string) ([]string, error) {
 	closedStoreMu.Lock()
 	defer closedStoreMu.Unlock()
-	cs, err := readClosedStore()
+	file, err := ClosedBuffersFile()
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range cs.Workspaces {
+	c := &closedCache
+	if stamp := filestore.StampOf(file); c.path != file || !c.stamp.Same(stamp) {
+		cs, err := readClosedStore()
+		if err != nil {
+			return nil, err
+		}
+		c.store, c.path, c.stamp = cs, file, stamp
+	}
+	for _, w := range c.store.Workspaces {
 		if w.ID == id {
 			return slices.Clone(w.Files), nil
 		}
@@ -124,13 +140,40 @@ func LoadClosedBuffers(id string) ([]string, error) {
 // A file that cannot be read (broken JSON) is not overwritten: the error is
 // returned and the lists of the other workspaces stay as they are on disk.
 func UpdateClosedBuffers(lists []ClosedBuffers, current func(id string) (LockWorkspace, bool)) error {
+	return changeClosedStore(func(closedStore) []ClosedBuffers { return lists }, current)
+}
+
+// EditClosedBuffers is UpdateClosedBuffers with the new list of each of ws
+// given by edit, which gets the list that is in the file now. edit must not
+// call the functions of this file.
+func EditClosedBuffers(ws []LockWorkspace, edit func(id string, files []string) []string, current func(id string) (LockWorkspace, bool)) error {
+	return changeClosedStore(func(cs closedStore) []ClosedBuffers {
+		lists := make([]ClosedBuffers, 0, len(ws))
+		for _, w := range ws {
+			var files []string
+			if i := slices.IndexFunc(cs.Workspaces, func(c ClosedBuffers) bool { return c.ID == w.ID }); i >= 0 {
+				files = slices.Clone(cs.Workspaces[i].Files)
+			}
+			lists = append(lists, ClosedBuffers{LockWorkspace: w, Files: edit(w.ID, files)})
+		}
+		return lists
+	}, current)
+}
+
+func changeClosedStore(newLists func(closedStore) []ClosedBuffers, current func(id string) (LockWorkspace, bool)) error {
 	closedStoreMu.Lock()
 	defer closedStoreMu.Unlock()
+	return withStoreLock(ClosedBuffersFile, func() error {
+		cs, err := readClosedStore()
+		if err != nil {
+			return err
+		}
+		return writeClosedStore(mergeClosedLists(cs, newLists(cs), current))
+	})
+}
 
-	cs, err := readClosedStore()
-	if err != nil {
-		return err
-	}
+// mergeClosedLists returns cs with the lists of lists (UpdateClosedBuffers).
+func mergeClosedLists(cs closedStore, lists []ClosedBuffers, current func(id string) (LockWorkspace, bool)) closedStore {
 
 	replace := make(map[string]ClosedBuffers, len(lists))
 	for _, l := range lists {
@@ -170,7 +213,7 @@ func UpdateClosedBuffers(lists []ClosedBuffers, current func(id string) (LockWor
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return writeClosedStore(out)
+	return out
 }
 
 // writeClosedStore writes the lists. The caller holds closedStoreMu.

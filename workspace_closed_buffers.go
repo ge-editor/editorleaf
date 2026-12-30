@@ -34,11 +34,11 @@ import (
 // read (for an LSP rename, for example) and never shown is not kept.
 
 var (
-	// closedOfWorkspace is the list read from the file, less the entries
-	// that were opened or removed since. It is read when it is needed first
-	// (ensureClosedLoaded).
-	closedOfWorkspace = map[*workspace.Workspace][]string{}
-	closedLoaded      = map[*workspace.Workspace]bool{}
+	// closedForgotten has the files (closedKey) that were opened in a
+	// workspace, or removed from its list, since the list was written here
+	// last. The list itself is not kept: it is what is in the file, which
+	// the running ge share, less these (closedFilesOf).
+	closedForgotten = map[*workspace.Workspace]map[string]bool{}
 
 	// startupBuffers are the buffers made before any workspace existed (the
 	// files of the command line); startupOwner is the first workspace, which
@@ -69,8 +69,7 @@ func init() {
 		}
 	})
 	workspace.OnClose(func(w *workspace.Workspace) {
-		delete(closedOfWorkspace, w)
-		delete(closedLoaded, w)
+		delete(closedForgotten, w)
 		if startupOwner == w {
 			startupOwner = nil
 			clear(startupBuffers)
@@ -204,7 +203,7 @@ func (e *Editorleaf) noteBufferIn(w *workspace.Workspace) {
 	if !slices.Contains(buffersOfWorkspace[w], eb) {
 		buffersOfWorkspace[w] = append(buffersOfWorkspace[w], eb)
 	}
-	forgetClosedPath(w, eb.GetPath(), false)
+	forgetClosedPath(w, eb.GetPath())
 }
 
 // closedKey is the name of path in the lists: absolute, with the symbolic
@@ -230,44 +229,44 @@ func isRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// ensureClosedLoaded reads the list of w from the file once.
-func ensureClosedLoaded(w *workspace.Workspace) {
-	if w == nil || closedLoaded[w] {
-		return
+// closedFilesOf returns the closed buffers of w: those of the file, less the
+// ones forgotten here.
+func closedFilesOf(w *workspace.Workspace) []string {
+	if w == nil {
+		return nil
 	}
-	closedLoaded[w] = true
 	files, err := buffer.LoadClosedBuffers(w.ID)
 	if err != nil {
 		gelog.Warn("closed buffers: load", "workspace", w.Name, "err", err)
 	}
-	closedOfWorkspace[w] = files
+	return withoutForgotten(w, files)
 }
 
-// forgetClosedPath takes path out of the list of w. With load false a list
-// that was not read yet is left alone (it is read and filtered when it is
-// needed: an open buffer is never listed as closed).
-func forgetClosedPath(w *workspace.Workspace, path string, load bool) {
+func withoutForgotten(w *workspace.Workspace, files []string) []string {
+	forgotten := closedForgotten[w]
+	if len(forgotten) == 0 {
+		return files
+	}
+	return slices.DeleteFunc(files, func(p string) bool { return forgotten[closedKey(p)] })
+}
+
+// forgetClosedPath takes path out of the list of w. It is written when w is
+// left (or by RemoveClosedBuffer).
+func forgetClosedPath(w *workspace.Workspace, path string) {
 	if w == nil || path == "" {
 		return
 	}
-	if load {
-		ensureClosedLoaded(w)
+	if closedForgotten[w] == nil {
+		closedForgotten[w] = map[string]bool{}
 	}
-	list := closedOfWorkspace[w]
-	if len(list) == 0 {
-		return
-	}
-	key := closedKey(path)
-	closedOfWorkspace[w] = slices.DeleteFunc(list, func(p string) bool { return closedKey(p) == key })
+	closedForgotten[w][closedKey(path)] = true
 }
 
 // closedListOnLeave is the list of w as it is written: the buffers of w that
 // are open and not shown in a pane of w (the most recently shown first), then
-// the list read from the file. The files that are gone stay (see the top of
-// this file).
-func closedListOnLeave(w *workspace.Workspace) []string {
-	ensureClosedLoaded(w)
-
+// inFile, the list that is in the file now, less the ones forgotten here. The
+// files that are gone stay (see the top of this file).
+func closedListOnLeave(w *workspace.Workspace, inFile []string) []string {
 	shown := map[*editbuffer.EditBuffer]bool{}
 	shownKeys := map[string]bool{}
 	forEachEditorOfWorkspace(w, func(le *Editorleaf) {
@@ -306,7 +305,7 @@ func closedListOnLeave(w *workspace.Workspace) []string {
 			}
 		}
 	}
-	for _, p := range closedOfWorkspace[w] {
+	for _, p := range withoutForgotten(w, inFile) {
 		add(p)
 	}
 	return out
@@ -314,20 +313,27 @@ func closedListOnLeave(w *workspace.Workspace) []string {
 
 // saveClosedBuffers writes the lists of ws (closedListOnLeave).
 func saveClosedBuffers(ws ...*workspace.Workspace) error {
-	lists := make([]buffer.ClosedBuffers, 0, len(ws))
+	byID := make(map[string]*workspace.Workspace, len(ws))
+	var stored []buffer.LockWorkspace
 	for _, w := range ws {
 		if w == nil || w.ID == "" {
 			continue
 		}
-		lists = append(lists, buffer.ClosedBuffers{
-			LockWorkspace: lockWorkspaceFrom(w),
-			Files:         closedListOnLeave(w),
-		})
+		byID[w.ID] = w
+		stored = append(stored, lockWorkspaceFrom(w))
 	}
-	if len(lists) == 0 {
+	if len(stored) == 0 {
 		return nil
 	}
-	return buffer.UpdateClosedBuffers(lists, openLockWorkspace)
+	err := buffer.EditClosedBuffers(stored, func(id string, inFile []string) []string {
+		return closedListOnLeave(byID[id], inFile)
+	}, openLockWorkspace)
+	if err == nil {
+		for _, w := range byID {
+			delete(closedForgotten, w)
+		}
+	}
+	return err
 }
 
 // SaveClosedBuffers writes the closed buffers of all the workspaces. ge calls
@@ -370,8 +376,7 @@ func ListClosedBuffers(ws []*workspace.Workspace, open []*editbuffer.EditBuffer)
 		if w == nil {
 			continue
 		}
-		ensureClosedLoaded(w)
-		for _, p := range closedOfWorkspace[w] {
+		for _, p := range closedFilesOf(w) {
 			key := closedKey(p)
 			if seen[key] {
 				continue
@@ -390,7 +395,7 @@ func RemoveClosedBuffer(w *workspace.Workspace, path string) error {
 	if w == nil {
 		return nil
 	}
-	forgetClosedPath(w, path, true)
+	forgetClosedPath(w, path)
 	return saveClosedBuffers(w)
 }
 

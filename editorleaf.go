@@ -238,14 +238,7 @@ func (e *Editorleaf) SetKeyDispatcher(km *keychord.RootNode) {
 	e.keyDispatcher = km
 }
 
-// lastEditedEditor is the editor (not a minibuffer) that got keys last. A
-// request to open a file from another pane (the explorer) is handled by it.
-var lastEditedEditor *Editorleaf
-
 func (e *Editorleaf) DispatchKey(ev tcell.EventKey) (string, keychord.KeyDispatchTransition) {
-	if e.mode == ModeEditor {
-		lastEditedEditor = e
-	}
 	if e.keyDispatcher == nil {
 		return "", keychord.DispatchNotFound
 	}

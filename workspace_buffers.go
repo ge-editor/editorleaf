@@ -84,7 +84,7 @@ func (e *Editorleaf) noteBufferShown() {
 	buffersOfWorkspace[w] = list
 
 	// It is open in w now: not a closed buffer of w (workspace_closed_buffers.go).
-	forgetClosedPath(w, e.editBuffer.GetPath(), false)
+	forgetClosedPath(w, e.editBuffer.GetPath())
 
 	// The buffers are shared by the workspaces: the panes of w show them with
 	// the locks of w (readonly.go).
@@ -101,7 +101,7 @@ func forgetBufferInWorkspace(w *workspace.Workspace, eb *editbuffer.EditBuffer) 
 	buffersOfWorkspace[w] = slices.DeleteFunc(buffersOfWorkspace[w], func(x *editbuffer.EditBuffer) bool {
 		return x == eb
 	})
-	forgetClosedPath(w, eb.GetPath(), true)
+	forgetClosedPath(w, eb.GetPath())
 	if w == startupOwner {
 		delete(startupBuffers, eb)
 	}

@@ -1,6 +1,8 @@
 package editorleaf
 
 import (
+	"errors"
+
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore"
 	"github.com/ge-editor/gecore/screen"
@@ -90,15 +92,26 @@ func (l *LeafType) CancelManager() *gecore.EventCancelManager {
 }
 
 // DispatchLeafRequest handles requests routed to the editor leaf type. The
-// request is delivered to the Editorleaf that got keys last, when it is shown
-// in the displayed RootTree, and otherwise to the first Editorleaf found in
-// the tree; destination, behavior, and flag do not currently affect selection.
-// After an OpenRequest that editor becomes the active leaf.
+// request is delivered to the Editorleaf of the displayed RootTree that had the
+// focus last (RootTreeStruct.LastTree). When it shows none, an OpenRequest opens
+// a new one there, and another request goes to the first Editorleaf of any
+// RootTree: it does not show anything in it. destination, behavior, and flag do
+// not currently affect selection. After an OpenRequest that editor becomes the
+// active leaf.
 func (l *LeafType) DispatchLeafRequest(destination, behavior string, flag tree.OpenerFlag, data any, f func(bool, error)) {
 
 	var e *Editorleaf
-	if le := lastEditedEditor; le != nil && tree.TreeOfLeaf(le) != nil {
-		e = le
+	if tr := tree.CurrentRootTree().LastTree(l.name); tr != nil {
+		e, _ = tr.GetLeaf().(*Editorleaf)
+	}
+	if req, ok := data.(tree.OpenRequest); ok && e == nil {
+		err := l.openInNewPane(req)
+		if err != nil {
+			// The dispatcher only logs it, and no pane shows that it failed.
+			echoError(err)
+		}
+		f(true, err)
+		return
 	}
 	if e == nil {
 		tree.ForEachLeafAll(func(leaf tree.Leaf) bool {
@@ -134,12 +147,39 @@ func (l *LeafType) DispatchLeafRequest(destination, behavior string, flag tree.O
 	}
 }
 
+// openInNewPane is an OpenRequest for a RootTree without an editor: it opens the
+// file in a new one at the right of all panes, half of the screen wide, which
+// becomes the active leaf. No pane is made when the file cannot be opened.
+func (l *LeafType) openInNewPane(req tree.OpenRequest) error {
+	rt := tree.CurrentRootTree()
+	if rt == nil || rt.Root == nil {
+		return errors.New("there is no active window")
+	}
+	e := l.NewLeaf().(*Editorleaf)
+	if _, err := e.OpenFile(req.Path); err != nil {
+		e.WillClose()
+		return err
+	}
+	if rt.Root.IsMaximized() {
+		rt.Root.RestoreSplits() // the splits C-x 9 squeezed get a new parent
+	}
+	tree.InsertLeafAt(rt.Root, e, tree.PlaceRight, rt.Root.Width)
+	e.moveToTarget(req)
+	return nil
+}
+
 // openTarget opens req.Path in this editor and, when req.Line is given, moves
 // the cursor there. The cursor is clamped to the buffer.
 func (e *Editorleaf) openTarget(req tree.OpenRequest) (bool, error) {
 	if _, err := e.OpenFile(req.Path); err != nil {
 		return true, err
 	}
+	e.moveToTarget(req)
+	return true, nil
+}
+
+// moveToTarget moves the cursor to the position of req, when it has one.
+func (e *Editorleaf) moveToTarget(req tree.OpenRequest) {
 	if req.Line > 0 {
 		pos := editbuffer.RowsPos{RowIndex: req.Line - 1}
 		if req.Col > 0 {
@@ -147,5 +187,4 @@ func (e *Editorleaf) openTarget(req tree.OpenRequest) (bool, error) {
 		}
 		e.SetRowsPos(pos)
 	}
-	return true, nil
 }

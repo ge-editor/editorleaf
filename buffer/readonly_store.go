@@ -31,8 +31,8 @@
 //
 // The list is read again when its file has changed (another ge process wrote
 // it), so the processes see each other's locks; it is written atomically,
-// after reading it again. Two processes changing it at the very same moment
-// may lose one of the two changes.
+// after reading it again, while the lock of the state directory is held
+// (filestore.WithLock).
 //
 // The file and its permission are never touched: the lock is of the buffer
 // (editbuffer.SetLocked).
@@ -49,6 +49,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ge-editor/gecore/filestore"
 	"github.com/ge-editor/gecore/state"
 )
 
@@ -182,7 +183,22 @@ func CanStoreLock(path string) bool {
 func SetLockedInStore(ws LockWorkspace, path string, locked bool, current func(id string) (LockWorkspace, bool)) error {
 	readonlyCache.Lock()
 	defer readonlyCache.Unlock()
+	return withStoreLock(ReadonlyStoreFile, func() error {
+		return setLockedInStore(ws, path, locked, current)
+	})
+}
 
+// withStoreLock runs fn while no other ge can change the file.
+func withStoreLock(file func() (string, error), fn func() error) error {
+	path, err := file()
+	if err != nil {
+		return err
+	}
+	return filestore.WithLock(filepath.Dir(path), fn)
+}
+
+func setLockedInStore(ws LockWorkspace, path string, locked bool, current func(id string) (LockWorkspace, bool)) error {
+	readonlyCache.loaded = false // what is in the file now counts
 	rs, err := loadReadonlyStore()
 	if err != nil {
 		return err

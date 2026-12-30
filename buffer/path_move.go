@@ -165,7 +165,11 @@ func moveViewState(mv *PathMove, from string) error {
 func moveLocks(mv *PathMove) error {
 	readonlyCache.Lock()
 	defer readonlyCache.Unlock()
+	return withStoreLock(ReadonlyStoreFile, func() error { return moveLocksLocked(mv) })
+}
 
+func moveLocksLocked(mv *PathMove) error {
+	readonlyCache.loaded = false // what is in the file now counts
 	rs, err := loadReadonlyStore()
 	if err != nil {
 		return err
@@ -188,7 +192,10 @@ func moveLocks(mv *PathMove) error {
 func moveClosedBuffers(mv *PathMove) error {
 	closedStoreMu.Lock()
 	defer closedStoreMu.Unlock()
+	return withStoreLock(ClosedBuffersFile, func() error { return moveClosedLocked(mv) })
+}
 
+func moveClosedLocked(mv *PathMove) error {
 	cs, err := readClosedStore()
 	if err != nil {
 		return err

@@ -102,3 +102,28 @@ func TestClosedBuffersBrokenFileNotOverwritten(t *testing.T) {
 		t.Fatalf("the broken file was overwritten: %q", b)
 	}
 }
+
+func TestEditClosedBuffersGetsWhatIsInTheFile(t *testing.T) {
+	dir := t.TempDir()
+	old := ClosedBuffersFile
+	ClosedBuffersFile = func() (string, error) { return filepath.Join(dir, "closed-buffers.json"), nil }
+	defer func() { ClosedBuffersFile = old }()
+
+	w := LockWorkspace{ID: "w"}
+	_ = UpdateClosedBuffers([]ClosedBuffers{{LockWorkspace: w, Files: []string{"/a"}}}, noOpenWorkspace)
+	if got, _ := LoadClosedBuffers("w"); !slices.Equal(got, []string{"/a"}) {
+		t.Fatalf("got %v", got)
+	}
+	add := func(p string) {
+		if err := EditClosedBuffers([]LockWorkspace{w}, func(id string, files []string) []string {
+			return append([]string{p}, files...)
+		}, noOpenWorkspace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("/b")
+	add("/c")
+	if got, _ := LoadClosedBuffers("w"); !slices.Equal(got, []string{"/c", "/b", "/a"}) {
+		t.Fatalf("got %v", got)
+	}
+}

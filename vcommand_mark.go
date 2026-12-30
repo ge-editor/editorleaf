@@ -163,14 +163,14 @@ func (e *Editorleaf) SwapCursorAndMark() {
 //
 // total is the number of all marks and inScope the number of marks in the
 // scope, both before the text filter.
-func (e *Editorleaf) FilterMarks(chars string, m *pathscope.Matcher) (items []*mark.Mark, inScope, total int) {
-	return e.FilterMarksWith(chars, m, nil)
+func FilterMarks(chars string, m *pathscope.Matcher) (items []*mark.Mark, inScope, total int) {
+	return FilterMarksWith(chars, m, nil)
 }
 
 // FilterMarksWith is FilterMarks with the text that the text filter is
 // applied to given by textOf. nil means the file name and the label of the
 // mark as it was stored.
-func (e *Editorleaf) FilterMarksWith(chars string, m *pathscope.Matcher, textOf func(*mark.Mark) string) (items []*mark.Mark, inScope, total int) {
+func FilterMarksWith(chars string, m *pathscope.Matcher, textOf func(*mark.Mark) string) (items []*mark.Mark, inScope, total int) {
 	items = []*mark.Mark{}
 
 	if textOf == nil {
@@ -203,13 +203,6 @@ func (e *Editorleaf) FilterMarksWith(chars string, m *pathscope.Matcher, textOf 
 	}
 
 	return items, inScope, total
-}
-
-// FilterByCharacters lists the marks that match the text filter, in every
-// scope.
-func (e *Editorleaf) FilterByCharacters(chars string) []*mark.Mark {
-	items, _, _ := e.FilterMarks(chars, nil)
-	return items
 }
 
 ////////////////////////////
@@ -322,17 +315,12 @@ func editorInRootTree(rt *tree.RootTreeStruct, path string) (*Editorleaf, *tree.
 	if rt == nil || rt.Root == nil {
 		return nil, nil
 	}
-	var first *Editorleaf
-	var firstNode *tree.Tree
 	var matching *Editorleaf
 	var matchingNode *tree.Tree
 	rt.Root.Traverse(func(node *tree.Tree) {
 		ed, ok := node.GetLeaf().(*Editorleaf)
 		if !ok {
 			return
-		}
-		if first == nil {
-			first, firstNode = ed, node
 		}
 		if utils.IsSameFile(ed.GetPath(), path) {
 			matching, matchingNode = ed, node
@@ -341,12 +329,12 @@ func editorInRootTree(rt *tree.RootTreeStruct, path string) (*Editorleaf, *tree.
 	if matching != nil {
 		return matching, matchingNode
 	}
-	if rt.Active != nil {
-		if ed, ok := rt.Active.GetLeaf().(*Editorleaf); ok {
-			return ed, rt.Active
+	if node := rt.LastTree("editorleaf"); node != nil {
+		if ed, ok := node.GetLeaf().(*Editorleaf); ok {
+			return ed, node
 		}
 	}
-	return first, firstNode
+	return nil, nil
 }
 
 func moveEditorToMark(target *Editorleaf, path string, mk *mark.Mark) error {

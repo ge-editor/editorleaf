@@ -8,7 +8,6 @@ import (
 	"github.com/ge-editor/editorleaf/editbuffer"
 	"github.com/ge-editor/gecore/marks"
 	"github.com/ge-editor/gecore/state"
-	"github.com/ge-editor/gecore/workspace"
 	"github.com/ge-editor/gelog"
 )
 
@@ -87,14 +86,18 @@ func moveMarks(mv *buffer.PathMove) {
 	})
 }
 
-// moveClosedLists is moveMarks for the lists of closed buffers that were read
-// already (workspace_closed_buffers.go).
+// moveClosedLists is moveMarks for the closed buffers that were forgotten and
+// not written yet (workspace_closed_buffers.go). The lists themselves are in
+// the file, which buffer.MoveStores changes.
 func moveClosedLists(mv *buffer.PathMove) {
-	for _, w := range workspace.All() {
-		for i, p := range closedOfWorkspace[w] {
-			if to, ok := mv.Map(p); ok {
-				closedOfWorkspace[w][i] = to
+	for w, forgotten := range closedForgotten {
+		moved := make(map[string]bool, len(forgotten))
+		for key := range forgotten {
+			if to, ok := mv.Map(key); ok {
+				key = to
 			}
+			moved[key] = true
 		}
+		closedForgotten[w] = moved
 	}
 }
